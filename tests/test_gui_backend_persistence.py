@@ -125,3 +125,36 @@ def test_gui_selections_are_scoped_to_project_folder(tmp_path):
                 window.close()
                 window._preferences.remove(window._preferences_prefix)
                 window._preferences.sync()
+
+
+def test_haas_dialogue_dropdown_is_independent_and_persistent(tmp_path):
+    root = tmp_path / "dialogue"
+    first = _make_window(root)
+    prefs = first._preferences
+    prefix = first._preferences_prefix
+    try:
+        original_config = (root / "config.toml").read_bytes()
+        index = first.asr_backend.findData("haas-dialogue")
+        assert index >= 0
+        first.asr_backend.setCurrentIndex(index)
+        assert first.asr_backend.currentText().startswith("Haas — DeNA Dialogue")
+        assert first.asr_model.text() == "models/haas/Haas-dialogue.gguf"
+        assert first._get_asr_model_override() is None
+        first.asr_model.setText("C:/models/custom-dialogue.gguf")
+        first.asr_backend.setCurrentIndex(first.asr_backend.findData("haas"))
+        assert first.asr_model.text() == "C:/models/haas"
+        first.asr_backend.setCurrentIndex(index)
+        assert first.asr_model.text() == "C:/models/custom-dialogue.gguf"
+        assert first._get_asr_model_override() == "C:/models/custom-dialogue.gguf"
+        first.close()
+        reopened = _make_window(root)
+        try:
+            assert reopened.asr_backend.currentData() == "haas-dialogue"
+            assert reopened.asr_model.text() == "models/haas/Haas-dialogue.gguf"
+            assert (root / "config.toml").read_bytes() == original_config
+        finally:
+            reopened.close()
+    finally:
+        first.close()
+        prefs.remove(prefix)
+        prefs.sync()

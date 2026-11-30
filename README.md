@@ -21,6 +21,7 @@ The `main` branch is the active implementation. Models run locally; YouTube play
 | Type | Backend ID | Model / runtime |
 | --- | --- | --- |
 | ASR | `haas` (default) | Haas-ja-v1.0 / speech.cpp (Vulkan) |
+| ASR | `haas-dialogue` | DeNA Haas Dialogue / speech.cpp (experimental local GGUF) |
 | ASR | `qwen3-asr` | Qwen3-ASR 1.7B / llama.cpp (CUDA), matching audio projector required |
 | ASR | `whisper` | Whisper Large-v3 Turbo / faster-whisper |
 | Translation | `gemma4` (default) | Gemma 4 E4B / llama.cpp |

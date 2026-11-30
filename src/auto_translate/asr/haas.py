@@ -142,6 +142,7 @@ class HaasASR:
         # --speech-server / asr.speech_server_path overrides the shared server_path.
         executable = resolve_speech_executable(cfg.speech_server_path or cfg.server_path or None)
         device = "gpu" if cfg.cuda_device >= 0 else "cpu"
+        log.info("Haas speech.cpp executable: %s", executable)
 
         model_name = cfg.model_path.strip() or "haas-ja-v1.0"
         if model_name.lower().endswith(".gguf"):

@@ -280,6 +280,8 @@ class AsrConfig:
     server_path: str = ""
     speech_server_path: str = ""
     haas_keywords: list[str] = field(default_factory=list)
+    haas_dialogue_recovery: bool = False
+    haas_normalize_audio: bool = True
     haas_noise_reduction: str = ""  # opt-in RE-USE: near_field or far_field
     mmproj_path: str = ""  # audio projector GGUF for multimodal ASR (e.g. Qwen3-ASR)
     context: str = ""
@@ -310,6 +312,8 @@ class AsrConfig:
             raise TypeError("asr.speech_server_path must be a string")
         if self.speech_server_path and not self.speech_server_path.strip():
             raise ValueError("asr.speech_server_path must be a nonempty path or empty")
+        if type(self.haas_dialogue_recovery) is not bool or type(self.haas_normalize_audio) is not bool:
+            raise ValueError("Haas recovery and normalization switches must be boolean")
         if not isinstance(self.haas_keywords, list) or any(
             not isinstance(word, str) or not word.strip() or "\n" in word or "\r" in word
             for word in self.haas_keywords
@@ -705,6 +709,7 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
             if key in original_profile:
                 merged[key] = original_profile[key]
         merged["model_path"] = HAAS_DIALOGUE_MODEL_PATH
+        merged["haas_dialogue_recovery"] = True
 
     # Apply Tencent's documented 1.8B/7B inference settings as Hy-MT3 defaults.
     # A backend profile can override these, and explicit CLI overrides still win.

@@ -84,13 +84,13 @@ def normalize_japanese_numbers(text: str) -> str:
         start, end = m.span()
         raw = m["num"]
         before, after = text[:start], text[end:]
-        if any(start < b and end > a for a, b in protected):
+        if any(a <= start < b for a, b in protected):
             return m[0]
         if before.endswith(("数", "何", "幾", "第数", "約数")) or after.startswith(("数", "何", "余り", "ちょい")):
             return m[0]
         # Don't rewrite an ASCII identifier or a number embedded in another
         # numeral sequence (including existing grouped/decimal digits).
-        if re.search(r"[A-Za-z0-9_.,]$", before) and not before.endswith(("。", "、")):
+        if re.search(r"[A-Za-z0-9_.]$", before) or re.search(r"[0-9],$", before):
             return m[0]
         if re.match(r"[A-Za-z0-9_]", after):
             return m[0]
@@ -103,7 +103,8 @@ def normalize_japanese_numbers(text: str) -> str:
         # A numeric counter, explicit sign, or a clear phrase boundary is
         # required; unknown kanji/kana compounds are not numeric evidence.
         boundary = not after or bool(re.match(r"[\s。、！？!?…）」』）:：;；]", after))
-        particle = bool(_JPARTICLE.match(after))
+        particle = bool(_JPARTICLE.match(after)) or (
+            len(raw) > 1 and bool(re.match(r"[はがをにもとでへ]", after)))
         if not (counter or boundary or particle or m["sign"] or m["point"]):
             return m[0]
         if raw in _JL and not m["frac"]:
@@ -217,7 +218,7 @@ def _e_integer(tokens: list[str]) -> int | None:
 
 
 def _e_parse(tokens: list[str]) -> str | None:
-    if not tokens or len(tokens) > 32:
+    if not tokens or len(tokens) > 32 or any(len(t) > 32 for t in tokens):
         return None
     if tokens[0] == "a":
         tokens = ["one", *tokens[1:]]

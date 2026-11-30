@@ -190,6 +190,8 @@ def resolve_selected_model_paths(
         return resolved
     if backend_type == "asr" and backend_name == "qwen3-asr":
         keys = ("model_path", "mmproj_path")
+    elif backend_type == "asr" and backend_name == "haas-dialogue":
+        keys = ("model_path",)
     elif backend_type == "translate" and backend_name in (
             "gemma4", "plamo", "plamo8b", "hymt", "hymt3"):
         keys = ("model_path",)

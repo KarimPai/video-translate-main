@@ -532,7 +532,7 @@ def load_config(path: Path) -> Config:
     # but [asr] creates data["asr"] with common keys. Extract profiles from subtables.
     asr_profiles = {}
     translate_profiles = {}
-    known_asr_profiles = {"haas", "qwen3-asr", "whisper"}
+    known_asr_profiles = {"haas", "haas-dialogue", "qwen3-asr", "whisper"}
     known_translate_profiles = {"gemma4", "plamo", "plamo8b", "hymt", "hymt3"}
     
     # Check for top-level keys like "asr.qwen3-asr" (non-standard but possible)
@@ -606,6 +606,7 @@ _MODEL_IDENTITY_TRANSLATE = {"model_path"}
 # Gemma4 is the default translation; its model identity may be used by gemma4 only.
 # Qwen3-ASR, Whisper, PLaMo, Hy-MT2, and Hy-MT3 must never inherit another backend's model.
 _DEFAULT_ASR_BACKEND = "haas"
+HAAS_DIALOGUE_MODEL_PATH = "models/haas/Haas-dialogue.gguf"
 _DEFAULT_TRANSLATE_BACKEND = "gemma4"
 _HYMT3_TRANSLATE_DEFAULTS = {
     "model_path": "models/hy-mt/Hy-MT3-1.8B-Q8_0.gguf",
@@ -687,6 +688,14 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
         else:
             # Not the default backend — remove incompatible identity from common
             merged.pop(field_name, None)
+
+    if backend_type == "asr" and backend_name == "haas-dialogue":
+        # Share the Haas runtime settings, but never its checkpoint identity.
+        original_profile = cfg.asr_profiles.get("haas", {})
+        for key in ("speech_server_path", "server_path", "cuda_device", "threads"):
+            if key in original_profile:
+                merged[key] = original_profile[key]
+        merged["model_path"] = HAAS_DIALOGUE_MODEL_PATH
 
     # Apply Tencent's documented 1.8B/7B inference settings as Hy-MT3 defaults.
     # A backend profile can override these, and explicit CLI overrides still win.

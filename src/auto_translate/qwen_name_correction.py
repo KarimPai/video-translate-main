@@ -5,7 +5,7 @@ import logging
 import re
 from collections import deque
 
-from .glossary import Glossary, kana_key
+from .glossary import Glossary
 from .stream_context import StreamContext
 
 log = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ _RULES = (
     ("イオヒ", "イオフィ", "アイラニ・イオフィフティーン"),
 )
 _HONORIFIC = r"(?:ちゃん|さん|さま|様|先輩|せんぱい|くん|君)"
-# Work on original offsets; fold only matched kana, not entire output.
+# Match whole katakana tokens only; preserve every surrounding character.
 _TOKEN = r"[ァ-ヶー]"
 _LOOKBACK_S = 15.0
 _MAX_HISTORY = 8
@@ -34,9 +34,9 @@ def _pattern(word: str) -> re.Pattern:
 class QwenNameCorrection:
     """Correct only bounded name-like tokens with independent evidence.
 
-    Metadata supplies candidate identities, not acoustic evidence. A cast
-    match still requires an honorific or a repeated exact name in nearby raw
-    accepted speech. Corrections themselves never seed history.
+    Metadata supplies candidate identities, not acoustic evidence. Require
+    an honorific with cast or recent exact evidence, or two independent
+    recent exact mentions. Corrections themselves never seed history.
     """
 
     def __init__(self, glossary: Glossary, stream: StreamContext):
@@ -46,7 +46,6 @@ class QwenNameCorrection:
                             for bad, good, canonical in _RULES
                             if canonical in glossary.talents)
         self._history: deque[tuple[float, frozenset[str]]] = deque(maxlen=_MAX_HISTORY)
-        self._glossary = glossary
 
     def reset(self) -> None:
         self._history.clear()

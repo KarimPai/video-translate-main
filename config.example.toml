@@ -65,6 +65,10 @@ style = ""
 
 # [asr.haas]
 # model_path = "haas-ja-v1.0"
+# For a separately verified speech.cpp-compatible Dialogue GGUF, use its local path.
+# speech_server_path = ".runtime/speech-0.11.3/speech.exe"
+# haas_keywords = ["みこち=ミコチ", "ラプ様=ラプサマ"]  # opt-in; requires recent speech.cpp
+# haas_noise_reduction = ""  # experimental: "near_field" or "far_field" loads RE-USE
 
 # gpu_layers = 42
 # context_size = 4096
@@ -156,6 +160,9 @@ sample_interval_s = 3.0
 
 [vad]
 device = "cpu"
+# Optional official ONNX model file (or directory containing silero_vad.onnx).
+# Empty retains bundled Silero Lite. Requires existing CPU onnxruntime (asr extra).
+# model_dir = "models/vad/silero-6.3/silero_vad.onnx"
 threshold = 0.24
 neg_threshold = 0.16
 # Optional adaptive threshold for noisy streams. Fixed VAD remains the default.

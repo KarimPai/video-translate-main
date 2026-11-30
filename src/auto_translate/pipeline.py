@@ -710,8 +710,9 @@ def run_asr(
                          raw_text="" if reviewed else _raw_transcript(asr)[:160], vad_confidence=utt.vad_confidence,
                          source_start_s=utt.start_s, source_end_s=utt.end_s,
                          retries=asr_attempt)
-            log.debug("Rejected ASR %.2f-%.2fs (%s): %s",
-                      utt.start_s, utt.end_s, reason, _raw_transcript(asr)[:160])
+            log.info("Rejected ASR %.2f-%.2fs (%s) vad_conf=%s probe=%s",
+                     utt.start_s, utt.end_s, reason, utt.vad_confidence, utt.probe)
+            log.debug("Rejected ASR raw transcript: %s", _raw_transcript(asr)[:160])
             break
         if cancelled(utt.generation):
             if worker_state is not None:

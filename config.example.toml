@@ -65,10 +65,15 @@ style = ""
 
 # [asr.haas]
 # model_path = "haas-ja-v1.0"
-# For a separately verified speech.cpp-compatible Dialogue GGUF, use its local path.
 # speech_server_path = ".runtime/speech-0.11.3/speech.exe"
 # haas_keywords = ["みこち=ミコチ", "ラプ様=ラプサマ"]  # opt-in; requires recent speech.cpp
 # haas_noise_reduction = ""  # experimental: "near_field" or "far_field" loads RE-USE
+
+# Separate DeNA Haas Dialogue dropdown entry. Use a verified local GGUF.
+# [asr.haas-dialogue]
+# model_path = "models/haas/Haas-dialogue.gguf"
+# speech_server_path = ".runtime/speech-0.11.3/speech.exe"  # inherits Haas runtime if omitted
+# haas_keywords = []
 
 # gpu_layers = 42
 # context_size = 4096

@@ -486,7 +486,8 @@ class VideoTranslateWindow(QMainWindow):
             self.asr_backend.clear()
             for name in backends.get("asr", []):
                 caps = registry.get_capabilities("asr", name)
-                label = f"{name} — {caps.description}" if caps else name
+                display_name = {"haas": "Haas — Original", "haas-dialogue": "Haas — DeNA Dialogue"}.get(name, name)
+                label = f"{display_name} — {caps.description}" if caps else display_name
                 self.asr_backend.addItem(label, name)
             # Translation backends
             self.mt_backend.clear()
@@ -531,7 +532,8 @@ class VideoTranslateWindow(QMainWindow):
                 self.asr_backend.clear()
                 for name in backends.get("asr", []):
                     caps = registry.get_capabilities("asr", name)
-                    label = f"{name} — {caps.description}" if caps else name
+                    display_name = {"haas": "Haas — Original", "haas-dialogue": "Haas — DeNA Dialogue"}.get(name, name)
+                    label = f"{display_name} — {caps.description}" if caps else display_name
                     self.asr_backend.addItem(label, name)
                 self.mt_backend.clear()
                 for name in backends.get("translate", []):

@@ -19,7 +19,8 @@ from .asr.haas import HaasASR
 from .asr.quality_guard import transcript_problem
 from .asr.qwen3_asr import Qwen3ASR
 from .asr.whisper_turbo import WhisperASR
-from .config import Config, vad_for_source
+from .config import Config, ItnConfig, vad_for_source
+from .itn import normalize_japanese_numbers
 from .gui_control import emit_event
 from .ingest import Ingest
 from .output.base import Output
@@ -971,12 +972,15 @@ def run_translate(
     record_speech_cb: Callable[[float, float, int], None] | None = None,
     complete_speech_cb: Callable[[float, float, int], None] | None = None,
     worker_state: "WorkerState | None" = None,
+    itn: ItnConfig | None = None,
 ) -> None:
     """Translate transcripts while retaining recent context and forwarding progress.
 
     ``merge`` is ``(max_gap_s, max_span_s)`` for joining mid-sentence fragments.
     Live releases a held fragment once playback is within the margin of its onset.
     """
+    ja_itn = bool(itn and itn.enabled and itn.japanese)
+    en_itn = bool(itn and itn.enabled and itn.english)
     consecutive_failures = 0
     history: deque[tuple[str, str]] = deque(maxlen=max(1, context_lines))
     memory_generation: int | None = None
@@ -1093,10 +1097,16 @@ def run_translate(
                          source_end_s=tr.end_s)
             continue
 
+        # ITN runs once on accepted Japanese after fragment joining, not on
+        # raw decoder memory or speculative/foreign audio. All backends and
+        # recovered spans share this boundary.
+        if ja_itn:
+            tr = replace(tr, ja=normalize_japanese_numbers(tr.ja))
+
         # A cached Subtitle already includes its Japanese transcript and
         # English translation; do not translate the same VOD cue again.
         if isinstance(tr, Subtitle):
-            cleaned = sanitize_english_output(tr.en)
+            cleaned = sanitize_english_output(tr.en, normalize_numbers=en_itn)
             if not cleaned:
                 increment_counter("dropped")
                 continue
@@ -1214,7 +1224,8 @@ def run_translate(
                         )
                     en = en_cleaned
 
-            en_sanitized = sanitize_english_output(en, allow_japanese=allow_japanese)
+            en_sanitized = sanitize_english_output(en, allow_japanese=allow_japanese,
+                                                   normalize_numbers=en_itn)
             if not en_sanitized and not suppression_reason:
                 issue = english_output_issue(en, allow_japanese=allow_japanese)
                 suppression_reason = issue or "sanitize_empty"
@@ -1434,6 +1445,9 @@ def run(
 ) -> None:
     """Run ingestion, VAD, ASR and translation."""
 
+    log.info("ITN numeric formatting: Japanese=%s English=%s",
+             "on" if cfg.itn.enabled and cfg.itn.japanese else "off",
+             "on" if cfg.itn.enabled and cfg.itn.english else "off")
     if ingest.source.live:
         session_cache = None
 
@@ -1563,6 +1577,7 @@ def run(
                 record_speech_cb,
                 complete_speech_cb,
                 mt_worker_state,
+                cfg.itn,
             ),
             name="translate",
             daemon=True,

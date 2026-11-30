@@ -98,15 +98,15 @@ Rollback by selecting Haas — Original, clearing model_dir, haas_keywords and
 haas_noise_reduction, and restoring the previous speech_server_path.
 
 
-## Dialogue recall-first VAD experiment
+## Dialogue VAD parity with Qwen
 
-Dialogue now uses a session-only sensitive profile by default: bundled Lite Silero,
-threshold at most 0.18, exit at most 0.10, minimum speech at most 96 ms, pause at
-most 300 ms, at most two smoothing frames, and a 7-second soft / 8-second hard
-cap (unless explicitly overridden via CLI). Dynamic threshold and VAD-negative
-probing are disabled. Original Haas and other backends retain their own settings.
-Set `[vad] haas_dialogue_sensitive = false` (as a TOML key inside the existing
-[vad] section) to compare the shared settings and optional Silero 6.3 model.
-Ten-second VAD coverage summaries and INFO-level ASR rejection reasons distinguish
-segmentation gaps from rejected transcriptions; these are not speech ground truth.
-No speculative missed-speech decoding has been enabled.
+Dialogue uses the same shared [vad] configuration and live/VOD adjustments as
+Qwen3-ASR. The configured Silero model (including 6.3), thresholds, smoothing,
+dynamic threshold, segment limits and fallback settings are preserved. The
+previous experimental sensitive-profile override has been removed; the old
+haas_dialogue_sensitive key is accepted for compatibility but has no effect.
+Original Haas retains its existing game-audio guard.
+
+Ten-second Dialogue VAD coverage summaries and INFO-level ASR rejection reasons
+remain available. These diagnostics do not change segmentation or provide
+speech ground truth.

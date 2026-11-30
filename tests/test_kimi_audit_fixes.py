@@ -440,6 +440,40 @@ class TestQwen3ASRStartup:
         projector.touch()
         assert _find_qwen3_asr_mmproj(str(model)) == str(projector)
 
+    def test_qwen3_asr_prefers_bf16_for_standard_q8(self, tmp_path):
+        from auto_translate.registry import _find_qwen3_asr_mmproj
+
+        model = tmp_path / "Qwen3-ASR-1.7B-Q8_0.gguf"
+        (tmp_path / f"mmproj-{model.name}").touch()
+        bf16 = tmp_path / "mmproj-Qwen3-ASR-1.7B-BF16.gguf"
+        bf16.touch()
+        assert _find_qwen3_asr_mmproj(str(model)) == str(bf16)
+
+    def test_qwen3_asr_bf16_pair_and_explicit_q8_override(self, tmp_path):
+        from auto_translate.registry import _qwen3_asr_factory
+
+        model = tmp_path / "Qwen3-ASR-1.7B-Q8_0.gguf"
+        q8 = tmp_path / f"mmproj-{model.name}"
+        bf16 = tmp_path / "mmproj-Qwen3-ASR-1.7B-BF16.gguf"
+        for path in (model, q8, bf16):
+            path.touch()
+        with patch("auto_translate.asr.qwen3_asr.Qwen3ASR", MagicMock()) as constructor:
+            for projector in ("", str(bf16), str(q8)):
+                _qwen3_asr_factory({"model_path": str(model), "mmproj_path": projector})
+                assert constructor.call_args[0][0].mmproj_path == (projector or str(bf16))
+
+    def test_qwen3_asr_bf16_does_not_replace_ja_projector(self, tmp_path):
+        from auto_translate.registry import _find_qwen3_asr_mmproj, _qwen3_asr_factory
+
+        model = tmp_path / "Qwen3-ASR-1.7B-JA-Q8_0.gguf"
+        bf16 = tmp_path / "mmproj-Qwen3-ASR-1.7B-BF16.gguf"
+        bf16.touch()
+        assert _find_qwen3_asr_mmproj(str(model)) == ""
+        with patch("auto_translate.asr.qwen3_asr.Qwen3ASR", MagicMock()) as constructor:
+            with pytest.raises(ValueError, match="do not match"):
+                _qwen3_asr_factory({"model_path": str(model), "mmproj_path": str(bf16)})
+            constructor.assert_not_called()
+
     def test_qwen3_asr_rejects_incompatible_explicit_projector(self):
         from auto_translate.registry import _qwen3_asr_factory
 

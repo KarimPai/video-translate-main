@@ -84,3 +84,14 @@ def test_haas_multipart_opt_in():
 def test_invalid_haas_options(settings):
     with pytest.raises(ValueError):
         AsrConfig(**settings)
+
+
+def test_speech_response_schema_distinguishes_empty_from_invalid():
+    from auto_translate.speech_server import SpeechServerError
+
+    assert SpeechCppServer._response_text({"text": ""}) == ""
+    assert SpeechCppServer._response_text({"text": None}) == ""
+    assert SpeechCppServer._response_text({"text": "  こんにちは  "}) == "こんにちは"
+    for payload in ({}, {"error": "bad"}, {"text": 42}, []):
+        with pytest.raises(SpeechServerError):
+            SpeechCppServer._response_text(payload)

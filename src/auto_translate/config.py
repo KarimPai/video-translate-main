@@ -606,7 +606,7 @@ _MODEL_IDENTITY_TRANSLATE = {"model_path"}
 # Gemma4 is the default translation; its model identity may be used by gemma4 only.
 # Qwen3-ASR, Whisper, PLaMo, Hy-MT2, and Hy-MT3 must never inherit another backend's model.
 _DEFAULT_ASR_BACKEND = "haas"
-HAAS_DIALOGUE_MODEL_PATH = "models/haas/Haas-dialogue.gguf"
+HAAS_DIALOGUE_MODEL_PATH = "models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf"
 _DEFAULT_TRANSLATE_BACKEND = "gemma4"
 _HYMT3_TRANSLATE_DEFAULTS = {
     "model_path": "models/hy-mt/Hy-MT3-1.8B-Q8_0.gguf",

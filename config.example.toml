@@ -162,6 +162,13 @@ style = ""
 # cuda_device = 0
 # startup_timeout_s = 120
 
+# Numeric formatting: deterministic CPU-only ITN, no additional model.
+# Japanese numbers are normalized before MT; English numbers after validation.
+[itn]
+enabled = true
+japanese = true
+english = true
+
 [gpu_budget]
 startup_headroom_gb = 0.25
 low_free_gb = 0.25

@@ -413,6 +413,11 @@ def _main(resources: ExitStack) -> None:
         else:
             log.info("Name fusion ASR hints unavailable for %s; "
                      "retaining normal translation glossary", asr_backend_name)
+    qwen_name_correction = None
+    if asr_backend_name == "qwen3-asr" and asr.cfg.qwen_name_correction:
+        from .qwen_name_correction import QwenNameCorrection
+        qwen_name_correction = QwenNameCorrection(glossary, stream_context)
+        log.info("Qwen post-ASR name correction enabled (no ASR prompt injection)")
     budget.refresh()
     record_event("asr_loaded", backend=asr_backend_name, gpu=budget.snapshot())
     log.info("ASR %s ready in %.1fs (effective timeout %.1fs); measured GPU free=%s GB",
@@ -544,6 +549,7 @@ def _main(resources: ExitStack) -> None:
             language_filter=language_filter,
             diagnostics=diagnostics if cfg.diagnostics.enabled else None,
             name_fusion=name_fusion,
+            qwen_name_correction=qwen_name_correction,
         )
     finally:
         budget.close()

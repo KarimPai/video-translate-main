@@ -134,3 +134,71 @@ def test_haas_guard_preserves_dynamic_config_and_baseline():
 def test_invalid_dynamic_vad_options_rejected(changes):
     with pytest.raises(ValueError):
         VadConfig(**changes)
+
+
+def test_dialogue_recall_profile_is_session_only():
+    from auto_translate.config import vad_for_haas_dialogue
+
+    original = VadConfig(
+        model_dir="models/vad/silero-6.3/silero_vad.onnx",
+        dynamic_threshold=True, fallback_s=12,
+    )
+    profile = vad_for_haas_dialogue(original)
+    assert profile.model_dir == ""
+    assert profile.threshold == pytest.approx(0.18)
+    assert profile.neg_threshold == pytest.approx(0.10)
+    assert profile.min_speech_ms == 96
+    assert profile.min_silence_ms == 300
+    assert profile.prob_smooth_frames == 2
+    assert profile.max_utterance_s == 7
+    assert profile.max_split_extension_s == 1
+    assert not profile.dynamic_threshold
+    assert profile.fallback_s == 0
+    assert profile.log_coverage
+    assert original.model_dir.endswith("silero_vad.onnx")
+    assert original.dynamic_threshold
+    assert original.threshold == 0.24
+    assert vad_for_haas_game_audio(original).threshold == 0.28
+
+
+def test_dialogue_opt_out_preserves_shared_vad():
+    from auto_translate.config import vad_for_haas_dialogue
+
+    profile = vad_for_haas_dialogue(VadConfig(
+        haas_dialogue_sensitive=False, model_dir="silero-6.3.onnx",
+        dynamic_threshold=True,
+    ))
+    assert profile.model_dir == "silero-6.3.onnx"
+    assert profile.dynamic_threshold
+    assert profile.threshold == 0.24
+    assert profile.fallback_s == 0
+    assert profile.log_coverage
+
+
+def test_dialogue_explicit_cli_and_more_sensitive_settings():
+    from auto_translate.config import vad_for_haas_dialogue
+
+    cfg = VadConfig(threshold=0.15, neg_threshold=0.08)
+    profile = vad_for_haas_dialogue(cfg)
+    assert profile.threshold == 0.15
+    assert profile.neg_threshold == 0.08
+    override = vad_for_haas_dialogue(
+        cfg, threshold_override=0.3, max_utterance_override=3.0,
+    )
+    assert override.threshold == 0.3
+    assert override.max_utterance_s == 3.0
+    assert override.adaptive_split_s == 3.0
+
+
+def test_coverage_logging_and_seek_reset(segmenter, caplog):
+    import logging
+
+    seg = segmenter(log_coverage=True)
+    with caplog.at_level(logging.INFO, logger="auto_translate.vad"):
+        _observe(seg, 0.05, seconds=11)
+    assert "VAD coverage gen=0" in caplog.text
+    assert "positive=0.0%" in caplog.text
+    assert seg._coverage_frames > 0
+    seg._reset(160000, generation=1)
+    assert seg._coverage_frames == 0
+    assert seg._coverage_positive == 0

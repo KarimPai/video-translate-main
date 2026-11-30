@@ -212,6 +212,12 @@ class Segmenter:
         self._out: list[Utterance] = []
         self._pending_progress = next_sample
         self._last_progress_sample = next_sample
+        self._coverage_frames = 0
+        self._coverage_positive = 0
+        self._coverage_sum = 0.0
+        self._coverage_peak = 0.0
+        self._coverage_accepted = 0
+        self._coverage_rejected = 0
 
     def feed(self, chunk: AudioChunk) -> list[Utterance]:
         if chunk.reset:
@@ -312,11 +318,34 @@ class Segmenter:
                 self._generation, self._speech_threshold, self._exit_threshold, background,
             )
 
+    def _observe_coverage(self, prob: float) -> None:
+        """Bounded counters, one INFO summary per ten seconds of source audio."""
+        self._coverage_frames += 1
+        self._coverage_positive += int(prob >= self._speech_threshold)
+        self._coverage_sum += prob
+        self._coverage_peak = max(self._coverage_peak, prob)
+        if self._coverage_frames < _ms_to_frames(10000):
+            return
+        log.info(
+            "VAD coverage gen=%d end=%.2fs positive=%.1f%% mean=%.3f peak=%.3f "
+            "onset=%.2f exit=%.2f accepted=%d rejected=%d active=%s",
+            self._generation, (self._next_frame_sample + FRAME) / SAMPLE_RATE,
+            100 * self._coverage_positive / self._coverage_frames,
+            self._coverage_sum / self._coverage_frames, self._coverage_peak,
+            self._speech_threshold, self._exit_threshold,
+            self._coverage_accepted, self._coverage_rejected, self._in_speech,
+        )
+        self._coverage_frames = self._coverage_positive = 0
+        self._coverage_sum = self._coverage_peak = 0.0
+        self._coverage_accepted = self._coverage_rejected = 0
+
     def _step(self, frame: np.ndarray, prob: float) -> None:
         # The upstream postprocessor's smoothed flags are not used by this
         # project: smooth raw probabilities here before deciding on utterances.
         self._prob_history.append(prob)
         prob = sum(self._prob_history) / len(self._prob_history)
+        if self.cfg.log_coverage:
+            self._observe_coverage(prob)
         if not self._in_speech:
             self._observe_idle_probability(prob)
             previous_preroll = len(self._preroll)
@@ -400,6 +429,14 @@ class Segmenter:
         # A continuation consisting entirely of silence still emits nothing.
         accepted = (len(speech_probs) >= self.min_speech or short_reply
                     or (self._continuing_speech and bool(speech_probs)))
+        if self.cfg.log_coverage:
+            if accepted:
+                self._coverage_accepted += 1
+            else:
+                self._coverage_rejected += 1
+                log.info("VAD rejected gen=%d %.2f-%.2fs positive_frames=%d minimum=%d",
+                         self._generation, start / SAMPLE_RATE, end / SAMPLE_RATE,
+                         len(speech_probs), self.min_speech)
         if accepted:
             utt = Utterance(
                 start / SAMPLE_RATE,

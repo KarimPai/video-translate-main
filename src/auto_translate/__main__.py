@@ -277,7 +277,22 @@ def _main(resources: ExitStack) -> None:
     check_running()
     vad_backend_name = cfg.models.vad_backend
     vad_cfg = vad_for_source(cfg.vad, live=bool(source.live))
-    if cfg.models.asr_backend in {"haas", "haas-dialogue"}:
+    if cfg.models.asr_backend == "haas-dialogue":
+        from .config import vad_for_haas_dialogue
+        vad_cfg = vad_for_haas_dialogue(
+            vad_cfg, threshold_override=args.vad_threshold,
+            max_utterance_override=args.vad_max_utterance_s,
+        )
+        log.info(
+            "Haas Dialogue VAD: sensitive=%s model=%s onset=%.2f exit=%.2f "
+            "min_speech=%dms min_silence=%dms smoothing=%d cap=%.1fs "
+            "dynamic=%s VAD-negative probing disabled",
+            vad_cfg.haas_dialogue_sensitive, vad_cfg.model_dir or "Lite bundled",
+            vad_cfg.threshold, vad_cfg.neg_threshold, vad_cfg.min_speech_ms,
+            vad_cfg.min_silence_ms, vad_cfg.prob_smooth_frames,
+            vad_cfg.max_utterance_s, vad_cfg.dynamic_threshold,
+        )
+    elif cfg.models.asr_backend == "haas":
         from .config import vad_for_haas_game_audio
         original_threshold = vad_cfg.threshold
         vad_cfg = vad_for_haas_game_audio(

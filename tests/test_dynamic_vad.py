@@ -136,58 +136,37 @@ def test_invalid_dynamic_vad_options_rejected(changes):
         VadConfig(**changes)
 
 
-def test_dialogue_recall_profile_is_session_only():
-    from auto_translate.config import vad_for_haas_dialogue
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("fallback", [0.0, 12.0])
+def test_dialogue_matches_qwen_vad_except_observability(live, fallback):
+    from dataclasses import asdict
+    from auto_translate.config import vad_for_haas_dialogue, vad_for_source
 
     original = VadConfig(
         model_dir="models/vad/silero-6.3/silero_vad.onnx",
-        dynamic_threshold=True, fallback_s=12,
+        threshold=0.24, neg_threshold=0.16, dynamic_threshold=True,
+        min_speech_ms=120, min_silence_ms=400, prob_smooth_frames=3,
+        max_utterance_s=14, live_max_utterance_s=7, fallback_s=fallback,
     )
-    profile = vad_for_haas_dialogue(original)
-    assert profile.model_dir == ""
-    assert profile.threshold == pytest.approx(0.18)
-    assert profile.neg_threshold == pytest.approx(0.10)
-    assert profile.min_speech_ms == 96
-    assert profile.min_silence_ms == 300
-    assert profile.prob_smooth_frames == 2
-    assert profile.max_utterance_s == 7
-    assert profile.max_split_extension_s == 1
-    assert not profile.dynamic_threshold
-    assert profile.fallback_s == 0
-    assert profile.log_coverage
-    assert original.model_dir.endswith("silero_vad.onnx")
-    assert original.dynamic_threshold
-    assert original.threshold == 0.24
-    assert vad_for_haas_game_audio(original).threshold == 0.28
+    qwen = vad_for_source(original, live=live)
+    dialogue = vad_for_haas_dialogue(qwen)
+    expected = asdict(qwen)
+    expected["log_coverage"] = True
+    assert asdict(dialogue) == expected
+    assert dialogue is not qwen
+    assert not qwen.log_coverage
+    assert dialogue.model_dir == original.model_dir
+    assert vad_for_haas_game_audio(original).threshold == pytest.approx(0.28)
 
 
-def test_dialogue_opt_out_preserves_shared_vad():
+def test_legacy_dialogue_flag_does_not_change_shared_vad():
     from auto_translate.config import vad_for_haas_dialogue
 
-    profile = vad_for_haas_dialogue(VadConfig(
-        haas_dialogue_sensitive=False, model_dir="silero-6.3.onnx",
-        dynamic_threshold=True,
-    ))
-    assert profile.model_dir == "silero-6.3.onnx"
-    assert profile.dynamic_threshold
-    assert profile.threshold == 0.24
-    assert profile.fallback_s == 0
-    assert profile.log_coverage
-
-
-def test_dialogue_explicit_cli_and_more_sensitive_settings():
-    from auto_translate.config import vad_for_haas_dialogue
-
-    cfg = VadConfig(threshold=0.15, neg_threshold=0.08)
-    profile = vad_for_haas_dialogue(cfg)
-    assert profile.threshold == 0.15
-    assert profile.neg_threshold == 0.08
-    override = vad_for_haas_dialogue(
-        cfg, threshold_override=0.3, max_utterance_override=3.0,
-    )
-    assert override.threshold == 0.3
-    assert override.max_utterance_s == 3.0
-    assert override.adaptive_split_s == 3.0
+    cfg = VadConfig(haas_dialogue_sensitive=False, model_dir="silero-6.3.onnx")
+    result = vad_for_haas_dialogue(cfg)
+    assert result.model_dir == cfg.model_dir
+    assert result.threshold == cfg.threshold
+    assert result.fallback_s == cfg.fallback_s
 
 
 def test_coverage_logging_and_seek_reset(segmenter, caplog):

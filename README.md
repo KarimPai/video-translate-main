@@ -70,6 +70,8 @@ Before launching:
 
 ## Configuration
 
+Experimental Haas checkpoint, keyword, speech enhancement and lightweight Silero ONNX options: [upgrade guide](docs/SPEECH_UPGRADES_20261130.md). Existing defaults are unchanged.
+
 Use [`config.example.toml`](config.example.toml) as the reference for supported settings. Backend-specific overrides belong under `[asr.<backend>]` and `[translate.<backend>]`.
 
 For example, to select Qwen3-ASR and PLaMo 2B in an existing local configuration, update its `[models]` section:

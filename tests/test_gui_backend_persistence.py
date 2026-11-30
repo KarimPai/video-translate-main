@@ -138,7 +138,7 @@ def test_haas_dialogue_dropdown_is_independent_and_persistent(tmp_path):
         assert index >= 0
         first.asr_backend.setCurrentIndex(index)
         assert first.asr_backend.currentText().startswith("Haas — DeNA Dialogue")
-        assert first.asr_model.text() == "models/haas/Haas-dialogue.gguf"
+        assert first.asr_model.text() == "models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf"
         assert first._get_asr_model_override() is None
         first.asr_model.setText("C:/models/custom-dialogue.gguf")
         first.asr_backend.setCurrentIndex(first.asr_backend.findData("haas"))
@@ -150,7 +150,7 @@ def test_haas_dialogue_dropdown_is_independent_and_persistent(tmp_path):
         reopened = _make_window(root)
         try:
             assert reopened.asr_backend.currentData() == "haas-dialogue"
-            assert reopened.asr_model.text() == "models/haas/Haas-dialogue.gguf"
+            assert reopened.asr_model.text() == "models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf"
             assert (root / "config.toml").read_bytes() == original_config
         finally:
             reopened.close()

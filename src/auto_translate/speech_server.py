@@ -224,6 +224,18 @@ class SpeechCppServer:
             fields.append(("noise_reduction", (None, self.noise_reduction)))
         return fields
 
+    @staticmethod
+    def _response_text(payload) -> str:
+        if not isinstance(payload, dict) or "text" not in payload:
+            raise SpeechServerError(f"Haas returned invalid response: {repr(payload)[:500]}")
+        value = payload["text"]
+        if value is not None and not isinstance(value, str):
+            raise SpeechServerError(f"Haas returned invalid text type: {type(value).__name__}")
+        text = (value or "").strip()
+        if not text:
+            log.debug("speech.cpp empty response payload: %r", repr(payload)[:500])
+        return text
+
     def transcribe(self, wav_bytes: bytes, timeout: float) -> str:
         """Send WAV audio to the speech.cpp transcription endpoint."""
         files = self._audio_form(wav_bytes)
@@ -234,9 +246,7 @@ class SpeechCppServer:
         )
         response.raise_for_status()
         payload = response.json()
-        if isinstance(payload, dict):
-            return (payload.get("text") or "").strip()
-        raise SpeechServerError(f"Haas returned invalid response: {payload}")
+        return self._response_text(payload)
 
     def transcribe_with_timing(self, wav_bytes: bytes, timeout: float, *,
                                use_keywords: bool = True) -> tuple[str, dict]:
@@ -258,10 +268,9 @@ class SpeechCppServer:
         t2 = time.monotonic()
         response.raise_for_status()
         payload = response.json()
-        if isinstance(payload, dict):
-            text = (payload.get("text") or "").strip()
-        else:
-            raise SpeechServerError(f"Haas returned invalid response: {payload}")
+        text = self._response_text(payload)
+        if not text:
+            log.info("speech.cpp returned empty text: payload=%s", repr(payload)[:500])
         timing = {
             "audio_prep_s": round(t1 - t0, 4),
             "http_request_s": round(t2 - t1, 4),

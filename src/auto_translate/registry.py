@@ -222,6 +222,19 @@ def _register_builtin_backends(registry: ModelRegistry) -> None:
         ),
     )
 
+    # DeNA dialogue-tuned Haas shares the runtime, not the original checkpoint.
+    registry.register_asr(
+        "haas-dialogue",
+        factory=_haas_dialogue_asr_factory,
+        capabilities=BackendCapabilities(
+            runtime="speech_cpp",
+            device="vulkan",
+            source_lang="ja",
+            vram_gb=0.6,
+            description="DeNA Haas-ja-v1.0-dialogue (experimental, local GGUF)",
+        ),
+    )
+
     # Qwen3-ASR
     registry.register_asr(
         "qwen3-asr",
@@ -352,6 +365,25 @@ def _haas_asr_factory(config: Any, **kwargs: Any) -> Any:
     # If context was passed as positional (old signature), use kwargs
     kwargs.pop("glossary", None)
     return HaasASR(config, context=context)
+
+
+def _haas_dialogue_asr_factory(config: Any, **kwargs: Any) -> Any:
+    """Require a local Dialogue GGUF; never silently start original Haas."""
+    from .config import HAAS_DIALOGUE_MODEL_PATH, AsrConfig
+
+    if isinstance(config, dict):
+        config = dict(config)
+        config.setdefault("model_path", HAAS_DIALOGUE_MODEL_PATH)
+        config = AsrConfig(**config)
+    path = Path(config.model_path).expanduser()
+    if path.suffix.casefold() != ".gguf" or not path.is_file():
+        raise ValueError(
+            "DeNA Haas Dialogue needs a verified speech.cpp-compatible local GGUF. "
+            "Set the ASR model path in the GUI or [asr.haas-dialogue] model_path "
+            f"in config.toml. Expected: {path}"
+        )
+    config = replace(config, model_path=str(path.resolve()))
+    return _haas_asr_factory(config, **kwargs)
 
 
 def _qwen3_asr_factory(config: Any, **kwargs: Any) -> Any:

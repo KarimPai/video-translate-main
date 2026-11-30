@@ -112,6 +112,8 @@ style = ""
 # With no explicit mmproj_path, the standard decoder prefers the sibling BF16
 # projector if present, otherwise its Q8_0 projector. Other checkpoints need their exact matching projector.
 # [asr.qwen3-asr]
+# qwen_name_correction = true  # Scoped post-ASR fixes; no prompt injection
+# qwen_flash_attention = true  # CUDA only; false if the runtime has compatibility issues
 # language = "ja"  # Default; set "auto" for spoken-language detection.
 # model_path = "models/qwen3-asr/Qwen3-ASR-1.7B-Q8_0.gguf"
 # mmproj_path = "models/qwen3-asr/mmproj-Qwen3-ASR-1.7B-BF16.gguf"  # Optional pin; Q8_0 also supported.

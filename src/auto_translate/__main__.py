@@ -277,7 +277,7 @@ def _main(resources: ExitStack) -> None:
     check_running()
     vad_backend_name = cfg.models.vad_backend
     vad_cfg = vad_for_source(cfg.vad, live=bool(source.live))
-    if cfg.models.asr_backend == "haas":
+    if cfg.models.asr_backend in {"haas", "haas-dialogue"}:
         from .config import vad_for_haas_game_audio
         original_threshold = vad_cfg.threshold
         vad_cfg = vad_for_haas_game_audio(
@@ -362,6 +362,10 @@ def _main(resources: ExitStack) -> None:
     if asr_backend_name == "whisper":
         from .asr.whisper_turbo import WhisperError
         expected_asr_errors += (WhisperError,)
+    elif asr_backend_name in {"haas", "haas-dialogue"}:
+        from .asr.haas import HaasError
+        from .speech_server import SpeechServerError
+        expected_asr_errors += (HaasError, SpeechServerError)
     try:
         asr = registry.create_backend("asr", asr_backend_name, asr_profile,
                                       context=stream_context.recognition_text(),

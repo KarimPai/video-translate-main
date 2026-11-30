@@ -652,6 +652,15 @@ def run_asr(
                 text = asr.transcribe(utt.audio, utt.probe, **request)
                 if cancelled(utt.generation):
                     break
+                if isinstance(asr, HaasASR) and asr.cfg.haas_dialogue_recovery:
+                    text = asr.recover_dialogue(
+                        utt.audio, text, probe=utt.probe, vad_confidence=utt.vad_confidence,
+                        deadline=utterance_deadline,
+                        cancelled=lambda: cancelled(utt.generation) or (
+                            live and _expired_live_cue(utt, playback_position, live_late_window_s)),
+                    )
+                    if cancelled(utt.generation):
+                        break
                 reason = _rejection_reason(asr, text)
                 if not text and reason in ("context_echo", "repeated_output"):
                     reviewed = True

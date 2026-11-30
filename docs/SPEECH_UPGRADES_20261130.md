@@ -110,3 +110,31 @@ Original Haas retains its existing game-audio guard.
 Ten-second Dialogue VAD coverage summaries and INFO-level ASR rejection reasons
 remain available. These diagnostics do not change segmentation or provide
 speech ground truth.
+
+
+## Dialogue decode recovery and comparison
+
+For Dialogue only, high-confidence (>=0.65) VAD-positive empty decodes and
+very sparse outputs from segments of at least six seconds are eligible for
+one recovery pass. It uses nonoverlapping windows of at most five seconds,
+at most four requests, and a five-second wall-clock budget inside the
+original utterance deadline. Brief failures get alternate padding/gain.
+Original quality/blocklist rules still apply; VAD-negative probes are never
+recovered. The original candidate is retained if recovery is inconclusive.
+Recovery is experimental and can recover wrong text as well as real speech.
+Set `haas_dialogue_recovery = false` inside [asr.haas-dialogue] to disable it.
+Set `haas_normalize_audio = false` there to compare raw initial PCM decoding.
+VAD remains identical to Qwen. INFO logs expose empty response payloads,
+audio RMS/peak and per-window recovery outcomes.
+
+Compare downloaded Q8_0 and F16 checkpoints sequentially on exactly the
+same local PCM; no translation or VAD:
+
+```powershell
+uv run python scripts/compare_haas_dialogue.py "C:\path\clip.wav" --start 0 --duration 16 --include-original
+```
+
+The JSON includes the PCM hash, original/short window results, gain on/off,
+raw output and rejection reason. These are comparison observations, not
+accuracy measurements; review against the actual audio. The original Haas
+runtime and checkpoint can be included with the optional flag.

@@ -55,6 +55,32 @@ def backend(monkeypatch):
     asr.close()
 
 
+@pytest.mark.parametrize(("device", "enabled", "expected"), [
+    ("CUDA0", True, "on"), ("CUDA0", False, "off"), ("none", True, None),
+])
+def test_qwen_single_slot_and_cuda_attention_flags(monkeypatch, device, enabled, expected):
+    server = Mock(base_url="http://localhost")
+    constructor = Mock(return_value=server)
+    monkeypatch.setattr(qwen, "require_gguf", lambda path, label: Path(path))
+    monkeypatch.setattr(qwen, "resolve_executable", Path)
+    monkeypatch.setattr(qwen, "detect_device", lambda *args: device)
+    monkeypatch.setattr(qwen, "LlamaServer", constructor)
+    monkeypatch.setattr(qwen.Qwen3ASR, "_warmup", lambda *args: None)
+    monkeypatch.setattr(qwen, "check_running", lambda: None)
+    asr = qwen.Qwen3ASR(AsrConfig(model_path="q.gguf", mmproj_path="mq.gguf",
+                                   qwen_flash_attention=enabled))
+    try:
+        args = constructor.call_args.kwargs["args"]
+        assert args[args.index("--parallel") + 1] == "1"
+        if expected is None:
+            assert "--flash-attn" not in args
+        else:
+            assert args[args.index("--flash-attn") + 1] == expected
+        assert "--cache-type-k" not in args and "--cache-type-v" not in args
+    finally:
+        asr.close()
+
+
 def start_ingest(asr):
     ingest = Ingest(Source("clip.wav", live=False), IngestConfig())
     ingest.set_generation_listener(asr.cancel_pending)

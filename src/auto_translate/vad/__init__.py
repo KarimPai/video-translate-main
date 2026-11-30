@@ -33,14 +33,19 @@ class StreamingSileroVAD:
     """Silero VAD ONNX adapter returning one speech probability per 32 ms."""
 
     def __init__(self, speech_threshold: float, device: str = "cpu", model_dir: str = "") -> None:
-        from silero_vad_lite import SileroVAD
-
         if device not in ("cpu",):
             raise ValueError("SileroVAD device must be cpu")
 
-        self._model = SileroVAD(SAMPLE_RATE)
+        if model_dir:
+            from .onnx_model import SileroOnnxModel
+
+            self._model = SileroOnnxModel(model_dir)
+        else:
+            from silero_vad_lite import SileroVAD
+
+            self._model = SileroVAD(SAMPLE_RATE)
         self.device = "CPU"
-        log.info("Silero VAD initialized on %s", self.device)
+        log.info("Silero VAD initialized on %s (%s)", self.device, model_dir or "Lite bundled")
 
     def reset(self) -> None:
         """Reset LSTM state at a VOD seek without reloading model weights."""

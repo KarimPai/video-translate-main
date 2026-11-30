@@ -24,14 +24,24 @@ sections (do not create duplicate tables):
 
 ```toml
 [asr.haas]
+model_path = "haas-ja-v1.0"
 speech_server_path = ".runtime/speech-0.11.3/speech.exe"
-# Uncomment ONLY after obtaining and validating the actual GGUF:
-# model_path = "models/haas/Haas-dialogue.gguf"
+
+[asr.haas-dialogue]
+# Use the actual verified GGUF file (or enter its path in the GUI).
+model_path = "models/haas/Haas-dialogue.gguf"
 # Optional exact keyword spelling and phonetic readings:
 # haas_keywords = ["みこち=ミコチ", "ラプ様=ラプサマ"]
 # Optional experimental enhancement; may increase GPU use:
 haas_noise_reduction = ""
 ```
+
+Choose **Haas — DeNA Dialogue** from the ASR dropdown. The original Haas entry
+remains separate. The Dialogue model path defaults to models/haas/Haas-dialogue.gguf;
+if the GGUF is missing, startup fails explicitly instead of falling back to original Haas.
+The speech.cpp executable and device/thread settings are inherited from [asr.haas]
+unless overridden in [asr.haas-dialogue]. Move any previous Dialogue checkpoint
+setting out of [asr.haas] to preserve the original model selection.
 
 Keywords use speech.cpp multipart fields, not free-form prompts. They remain
 disabled unless explicitly configured. Test false insertions as well as
@@ -84,5 +94,5 @@ and the existing full regression suite before merging. Real-model Windows
 Vulkan/ONNX validation is required separately. No checkpoint compatibility
 or quality improvement is claimed until those tests pass.
 
-Rollback by clearing model_dir, haas_keywords and haas_noise_reduction,
-restoring model_path = "haas-ja-v1.0" and the previous speech_server_path.
+Rollback by selecting Haas — Original, clearing model_dir, haas_keywords and
+haas_noise_reduction, and restoring the previous speech_server_path.

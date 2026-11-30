@@ -374,6 +374,7 @@ def _haas_dialogue_asr_factory(config: Any, **kwargs: Any) -> Any:
     if isinstance(config, dict):
         config = dict(config)
         config.setdefault("model_path", HAAS_DIALOGUE_MODEL_PATH)
+        config.setdefault("haas_dialogue_recovery", True)
         config = AsrConfig(**config)
     path = Path(config.model_path).expanduser()
     if path.suffix.casefold() != ".gguf" or not path.is_file():

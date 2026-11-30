@@ -71,7 +71,7 @@ style = ""
 
 # Separate DeNA Haas Dialogue dropdown entry. Use a verified local GGUF.
 # [asr.haas-dialogue]
-# model_path = "models/haas/Haas-dialogue.gguf"
+# model_path = "models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf"
 # speech_server_path = ".runtime/speech-0.11.3/speech.exe"  # inherits Haas runtime if omitted
 # haas_keywords = []
 

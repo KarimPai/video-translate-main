@@ -7,7 +7,6 @@ No model, network request, floating-point arithmetic or third-party dependency.
 from __future__ import annotations
 
 import re
-from decimal import Decimal
 
 _JD = dict(zip("〇零一二三四五六七八九", "00123456789"))
 _JD.update(zip("０１２３４５６７８９", "0123456789"))
@@ -73,8 +72,15 @@ def _j_integer(raw: str) -> int | None:
     return total + group + int(digits or "0")
 
 
-def _decimal_text(value: Decimal) -> str:
-    return format(value, "f")
+def _scale_decimal(value: str, scale: int) -> str:
+    """Multiply by a power of ten with exact string arithmetic."""
+    whole, _, fraction = value.partition(".")
+    shift = len(str(scale)) - 1
+    digits = whole + fraction
+    pos = len(whole) + shift
+    if pos >= len(digits):
+        return (digits + "0" * (pos - len(digits))).lstrip("0") or "0"
+    return ((digits[:pos].lstrip("0") or "0") + "." + digits[pos:]).rstrip("0").rstrip(".")
 
 
 def normalize_japanese_numbers(text: str) -> str:
@@ -118,7 +124,7 @@ def normalize_japanese_numbers(text: str) -> str:
             fraction = "".join(_JD[ch] for ch in m["frac"])
             result += "." + fraction
             if m["scale"]:
-                result = _decimal_text(Decimal(result) * _JL[m["scale"]])
+                result = _scale_decimal(result, _JL[m["scale"]])
                 result = result.rstrip("0").rstrip(".") if "." in result else result
         if m["sign"]:
             result = ("-" if m["sign"] == "マイナス" else "+") + result
@@ -144,7 +150,7 @@ _EPAT = re.compile(
 _EPROTECTED = re.compile(
     r"\b(?:One Piece|One Direction|One Punch Man|One OK Rock|OneDrive|"
     r"Five Nights at Freddy['’]s|Seven Deadly Sins|Seven Eleven|Three Kingdoms|"
-    r"Two Steps From Hell|zero in on|at sixes and sevens|one another|one of|"
+    r"Two Steps From Hell|Five Guys|High Five|zero in on|at sixes and sevens|one another|one of|"
     r"one and the same|one way or another|for one|no one|the one|this one|that one|"
     r"which one|each one|every one|any one|some one|another one)\b", re.I
 )
@@ -243,14 +249,14 @@ def _e_parse(tokens: list[str]) -> str | None:
                 return None
         result = f"{left}." + "".join(digits)
         if scale:
-            result = _decimal_text(Decimal(result) * scale)
+            result = _scale_decimal(result, scale)
             result = result.rstrip("0").rstrip(".") if "." in result else result
         return result
     if re.fullmatch(r"[0-9]+\.[0-9]+", tokens[0]):
         if len(tokens) == 1:
             return tokens[0]
         if len(tokens) == 2 and tokens[1] in _ESCALES:
-            result = _decimal_text(Decimal(tokens[0]) * _ESCALES[tokens[1]])
+            result = _scale_decimal(tokens[0], _ESCALES[tokens[1]])
             return result.rstrip("0").rstrip(".") if "." in result else result
         return None
     value = _e_integer(tokens)

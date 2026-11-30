@@ -275,6 +275,8 @@ class AsrConfig:
     model_path: str = "haas-ja-v1.0"
     server_path: str = ""
     speech_server_path: str = ""
+    haas_keywords: list[str] = field(default_factory=list)
+    haas_noise_reduction: str = ""  # opt-in RE-USE: near_field or far_field
     mmproj_path: str = ""  # audio projector GGUF for multimodal ASR (e.g. Qwen3-ASR)
     context: str = ""
     max_context_chars: int = 2000
@@ -304,6 +306,13 @@ class AsrConfig:
             raise TypeError("asr.speech_server_path must be a string")
         if self.speech_server_path and not self.speech_server_path.strip():
             raise ValueError("asr.speech_server_path must be a nonempty path or empty")
+        if not isinstance(self.haas_keywords, list) or any(
+            not isinstance(word, str) or not word.strip() or "\n" in word or "\r" in word
+            for word in self.haas_keywords
+        ):
+            raise ValueError("asr.haas_keywords must contain nonempty single-line strings")
+        if self.haas_noise_reduction not in ("", "near_field", "far_field"):
+            raise ValueError("asr.haas_noise_reduction must be empty, near_field or far_field")
         if not isinstance(self.mmproj_path, str):
             raise TypeError("asr.mmproj_path must be a string")
         if not isinstance(self.context, str):

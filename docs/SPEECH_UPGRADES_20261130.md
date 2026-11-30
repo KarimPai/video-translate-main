@@ -29,7 +29,7 @@ speech_server_path = ".runtime/speech-0.11.3/speech.exe"
 
 [asr.haas-dialogue]
 # Use the actual verified GGUF file (or enter its path in the GUI).
-model_path = "models/haas/Haas-dialogue.gguf"
+model_path = "models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf"
 # Optional exact keyword spelling and phonetic readings:
 # haas_keywords = ["みこち=ミコチ", "ラプ様=ラプサマ"]
 # Optional experimental enhancement; may increase GPU use:
@@ -37,7 +37,7 @@ haas_noise_reduction = ""
 ```
 
 Choose **Haas — DeNA Dialogue** from the ASR dropdown. The original Haas entry
-remains separate. The Dialogue model path defaults to models/haas/Haas-dialogue.gguf;
+remains separate. The Dialogue model path defaults to models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf;
 if the GGUF is missing, startup fails explicitly instead of falling back to original Haas.
 The speech.cpp executable and device/thread settings are inherited from [asr.haas]
 unless overridden in [asr.haas-dialogue]. Move any previous Dialogue checkpoint

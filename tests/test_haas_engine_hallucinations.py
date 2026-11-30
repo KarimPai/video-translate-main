@@ -231,3 +231,72 @@ def test_haas_rare_short_japanese_reply_survives_sensitivity_change():
     asr = _bare_haas("はい！")
     with mock.patch("auto_translate.asr.haas.check_running"):
         assert asr.transcribe(_utterance(10, .5, confidence=.95).audio) == "はい！"
+
+
+def _recover(asr, utt, text="", *, cancelled=lambda: False):
+    import time
+    return asr.recover_dialogue(
+        utt.audio, text, probe=utt.probe, vad_confidence=utt.vad_confidence,
+        deadline=time.monotonic() + 10, cancelled=cancelled,
+    )
+
+
+def test_dialogue_empty_high_confidence_recovers_shorter_windows():
+    asr = _bare_haas("", "みこちゃん来たよ。", "みんな座ってください。")
+    asr.cfg.haas_dialogue_recovery = True
+    utt = _utterance(0, 8, confidence=.9)
+    with mock.patch("auto_translate.asr.haas.check_running"):
+        assert asr.transcribe(utt.audio) == ""
+        result = _recover(asr, utt)
+    assert "みこちゃん来たよ" in result
+    assert "みんな座ってください" in result
+    assert asr.last_rejection is None
+    assert asr.server.transcribe_with_timing.call_count == 3
+
+
+def test_dialogue_sparse_result_recovered_but_short_reply_preserved():
+    asr = _bare_haas("な", "これは違うよ。", "みんなで話そう。")
+    asr.cfg.haas_dialogue_recovery = True
+    utt = _utterance(0, 9)
+    with mock.patch("auto_translate.asr.haas.check_running"):
+        text = asr.transcribe(utt.audio)
+        assert text == "な"
+        assert _recover(asr, utt, text) != text
+    assert asr.server.transcribe_with_timing.call_count == 3
+    asr = _bare_haas("はい")
+    asr.cfg.haas_dialogue_recovery = True
+    utt = _utterance(0, 1)
+    with mock.patch("auto_translate.asr.haas.check_running"):
+        assert _recover(asr, utt, asr.transcribe(utt.audio)) == "はい"
+    assert asr.server.transcribe_with_timing.call_count == 1
+
+
+def test_dialogue_recovery_skips_noise_probes_and_other_rejections():
+    for probe, confidence, reason in [(True, .95, "no_speech"),
+                                       (False, .4, "no_speech"),
+                                       (False, .95, "blocklist"),
+                                       (False, .95, "error")]:
+        asr = _bare_haas()
+        asr.cfg.haas_dialogue_recovery = True
+        asr.last_rejection = reason
+        assert _recover(asr, _utterance(0, 8, probe=probe, confidence=confidence)) == ""
+        asr.server.transcribe_with_timing.assert_not_called()
+
+
+def test_dialogue_failed_recovery_keeps_original_rejection():
+    asr = _bare_haas("", "", "")
+    asr.cfg.haas_dialogue_recovery = True
+    utt = _utterance(0, 8)
+    with mock.patch("auto_translate.asr.haas.check_running"):
+        assert asr.transcribe(utt.audio) == ""
+        assert _recover(asr, utt) == ""
+    assert asr.last_rejection == "no_speech"
+    assert asr.server.transcribe_with_timing.call_count == 3
+
+
+def test_dialogue_recovery_cancelled_before_decode():
+    asr = _bare_haas()
+    asr.cfg.haas_dialogue_recovery = True
+    asr.last_rejection = "no_speech"
+    assert _recover(asr, _utterance(0, 8), cancelled=lambda: True) == ""
+    asr.server.transcribe_with_timing.assert_not_called()

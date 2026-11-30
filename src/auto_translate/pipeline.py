@@ -487,6 +487,7 @@ def run_asr(
     name_fusion=None,
     worker_state: "WorkerState | None" = None,
     vod_work: VodCoverage | None = None,
+    qwen_name_correction=None,
 ) -> None:
     """Recognize complete VAD utterances, retaining their original media times."""
     import numpy as np
@@ -529,6 +530,8 @@ def run_asr(
         if name_fusion is not None:
             name_fusion.reset()
             refresh_name_hints()
+        if qwen_name_correction is not None:
+            qwen_name_correction.reset()
         current_generation = generation
 
     def accepted(text, end_s, *, vad_confidence=None, probe=False,
@@ -545,6 +548,11 @@ def run_asr(
                 and vad_confidence is not None and vad_confidence >= 0.35
                 and name_fusion.observe(text)):
             refresh_name_hints()
+
+    def corrected(text, end_s, *, vad_confidence, probe):
+        if qwen_name_correction is None:
+            return text
+        return qwen_name_correction.apply(text, end_s, vad_confidence=vad_confidence, probe=probe)
 
     while True:
         item = in_q.get()
@@ -624,6 +632,8 @@ def run_asr(
             if name_fusion is not None:
                 name_fusion.reset()
                 refresh_name_hints()
+            if qwen_name_correction is not None:
+                qwen_name_correction.reset()
             last_accepted_end_s = None
         # Record queue wait time: time from segmented to ASR start (waiting for inference slot)
         utt.timings.asr_queue_wait = time.monotonic() - utt.timings.segmented
@@ -790,6 +800,7 @@ def run_asr(
                         continue
                     accepted(part, end_s, vad_confidence=utt.vad_confidence,
                              probe=utt.probe)
+                    part = corrected(part, end_s, vad_confidence=utt.vad_confidence, probe=utt.probe)
                 elif not _credible_foreign_context(utt, part):
                     continue
                 span_ids = (vod_work.register(start_s, end_s, utt.generation)
@@ -938,6 +949,8 @@ def run_asr(
             continue
         accepted(text, utt.end_s, vad_confidence=utt.vad_confidence,
                  probe=utt.probe)
+        # Keep raw text in ASR memory; only the forwarded Japanese text is corrected.
+        text = corrected(text, utt.end_s, vad_confidence=utt.vad_confidence, probe=utt.probe)
         out_q.put(SourceTranscript(utt.start_s, utt.end_s, text, utt.timings, cache_ids=cache_ids,
                                    generation=utt.generation, speech_start_s=utt.speech_start_s))
     out_q.put(None)
@@ -1417,6 +1430,7 @@ def run(
     segmenter=None,
     diagnostics=None,
     name_fusion=None,
+    qwen_name_correction=None,
 ) -> None:
     """Run ingestion, VAD, ASR and translation."""
 
@@ -1521,6 +1535,7 @@ def run(
                 name_fusion,
                 asr_worker_state,
                 vod_work,
+                qwen_name_correction,
             ),
             name="asr",
             daemon=True,

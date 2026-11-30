@@ -50,7 +50,7 @@ def resolve_speech_executable(path: str | None = None) -> Path:
         return Path(found)
     raise SpeechServerError(
         "speech.exe not found. Install speech.cpp: "
-        "pip install speech.cpp or download from https://github.com/k2-fsa/speech.cpp"
+        "pip install speech.cpp or download from https://github.com/nyosegawa/speech.cpp"
     )
 
 
@@ -73,6 +73,8 @@ class SpeechCppServer:
         startup_timeout_s: float = 180.0,
     ) -> None:
         self.model_name = model_name
+        self.keywords: tuple[str, ...] = ()
+        self.noise_reduction = ""
         self.executable = executable
         self.device = device
         self.threads = threads
@@ -136,6 +138,8 @@ class SpeechCppServer:
                     "--device", self.device,
                     "--threads", str(self.threads),
                 ]
+                if self.noise_reduction:
+                    command.insert(3, "re-use")
                 log.info("Starting Haas speech-server: %s", " ".join(command[1:]))
                 self.process = owned_popen(
                     command,
@@ -208,11 +212,21 @@ class SpeechCppServer:
         process = self.process
         return process is not None and process.poll() is None
 
+    def _audio_form(self, wav_bytes: bytes, *, use_keywords: bool = True):
+        """Multipart fields; keep the legacy form when no options are enabled."""
+        audio = ("audio.wav", wav_bytes, "audio/wav")
+        if not self.noise_reduction and (not use_keywords or not self.keywords):
+            return {"file": audio}
+        fields = [("file", audio)]
+        if use_keywords:
+            fields.extend(("keywords[]", (None, keyword)) for keyword in self.keywords)
+        if self.noise_reduction:
+            fields.append(("noise_reduction", (None, self.noise_reduction)))
+        return fields
+
     def transcribe(self, wav_bytes: bytes, timeout: float) -> str:
         """Send WAV audio to the speech.cpp transcription endpoint."""
-        files = {
-            "file": ("audio.wav", wav_bytes, "audio/wav"),
-        }
+        files = self._audio_form(wav_bytes)
         response = self.client.post(
             self.base_url + "/v1/audio/transcriptions",
             files=files,
@@ -224,7 +238,8 @@ class SpeechCppServer:
             return (payload.get("text") or "").strip()
         raise SpeechServerError(f"Haas returned invalid response: {payload}")
 
-    def transcribe_with_timing(self, wav_bytes: bytes, timeout: float) -> tuple[str, dict]:
+    def transcribe_with_timing(self, wav_bytes: bytes, timeout: float, *,
+                               use_keywords: bool = True) -> tuple[str, dict]:
         """Send WAV audio to the speech.cpp transcription endpoint with client-side timing.
         
         Returns (text, timing_dict) where timing_dict contains:
@@ -233,9 +248,7 @@ class SpeechCppServer:
         - total_s: total client-side time including prep and HTTP
         """
         t0 = time.monotonic()
-        files = {
-            "file": ("audio.wav", wav_bytes, "audio/wav"),
-        }
+        files = self._audio_form(wav_bytes, use_keywords=use_keywords)
         t1 = time.monotonic()
         response = self.client.post(
             self.base_url + "/v1/audio/transcriptions",

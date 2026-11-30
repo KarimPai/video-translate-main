@@ -94,10 +94,14 @@ class VadConfig:
     fallback_min_s: float = 1.5
     fallback_min_db: float = -50.0
     model_dir: str = ""
+    haas_dialogue_sensitive: bool = True
+    log_coverage: bool = False
 
     def __post_init__(self):
         if not 0 <= self.neg_threshold <= self.threshold <= 1 or not 0 <= self.short_reply_probability <= 1:
             raise ValueError("Invalid VAD probability thresholds")
+        if type(self.haas_dialogue_sensitive) is not bool or type(self.log_coverage) is not bool:
+            raise ValueError("VAD profile and coverage switches must be boolean")
         if type(self.dynamic_threshold) is not bool:
             raise ValueError("vad.dynamic_threshold must be boolean")
         if (not math.isfinite(self.dynamic_window_s) or self.dynamic_window_s <= 0
@@ -458,6 +462,34 @@ def vad_for_haas_game_audio(cfg: VadConfig, *, explicit_threshold: bool | None =
         explicit_threshold = abs(cfg.threshold - default_threshold) >= 1e-9
     threshold = cfg.threshold if explicit_threshold else 0.28
     return replace(cfg, threshold=threshold, fallback_s=0.0)
+
+
+def vad_for_haas_dialogue(
+    cfg: VadConfig, *, threshold_override: float | None = None,
+    max_utterance_override: float | None = None,
+) -> VadConfig:
+    """Experimental recall-first Dialogue profile, applied only to this session.
+
+    Use the bundled Silero to isolate the optional 6.3 upgrade from the new
+    checkpoint. Do not decode VAD-negative game audio speculatively.
+    Disable haas_dialogue_sensitive to compare the shared VAD unchanged.
+    Explicit CLI threshold/chunk overrides remain available for benchmarks.
+    """
+    if not cfg.haas_dialogue_sensitive:
+        return replace(cfg, fallback_s=0.0, log_coverage=True)
+    threshold = min(cfg.threshold, 0.18) if threshold_override is None else threshold_override
+    cap = min(cfg.max_utterance_s, 7.0) if max_utterance_override is None else max_utterance_override
+    return replace(
+        cfg, model_dir="", threshold=threshold,
+        neg_threshold=min(cfg.neg_threshold, 0.10, threshold),
+        min_speech_ms=min(cfg.min_speech_ms, 96),
+        min_silence_ms=min(cfg.min_silence_ms, 300),
+        prob_smooth_frames=min(cfg.prob_smooth_frames, 2),
+        max_utterance_s=cap,
+        adaptive_split_s=min(cfg.adaptive_split_s, cap),
+        max_split_extension_s=min(cfg.max_split_extension_s, 1.0),
+        dynamic_threshold=False, fallback_s=0.0, log_coverage=True,
+    )
 
 
 def vad_for_source(cfg: VadConfig, *, live: bool) -> VadConfig:

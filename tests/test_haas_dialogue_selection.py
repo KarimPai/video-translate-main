@@ -15,6 +15,7 @@ from auto_translate.registry import get_default_registry
 
 def test_dialogue_default_and_original_model_are_isolated():
     cfg = Config()
+    assert HAAS_DIALOGUE_MODEL_PATH == "models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf"
     assert resolve_model_identity(cfg, "asr", "haas")["model_path"] == "haas-ja-v1.0"
     assert resolve_model_identity(cfg, "asr", "haas-dialogue")["model_path"] == HAAS_DIALOGUE_MODEL_PATH
     cfg.asr_profiles["haas"] = {

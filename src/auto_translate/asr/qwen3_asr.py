@@ -245,7 +245,12 @@ class Qwen3ASR:
             "--alias", "qwen3-asr",
             "--threads", str(cfg.threads),
             "--ctx-size", str(cfg.context_size),
+            "--parallel", "1",
         ]
+        # One sequential ASR worker needs only one slot. Enable Flash
+        # Attention on CUDA without changing model or KV-cache precision.
+        if device and device.upper().startswith("CUDA"):
+            args.extend(["--flash-attn", "on" if cfg.qwen_flash_attention else "off"])
         if device:
             args.extend(["--device", device])
 

@@ -108,12 +108,13 @@ style = ""
 
 # Qwen3-ASR profile — multimodal ASR via llama.cpp (~2GB VRAM for 1.7B model)
 # Requires both a model GGUF and an audio projector (mmproj) GGUF
-# Set asr_backend = "qwen3-asr" in [models] to use the standard Q8_0 pair.
-# To pin another checkpoint, set its path and the matching mmproj-<checkpoint filename>.
+# Set asr_backend = "qwen3-asr" in [models] to use the standard Q8_0 decoder.
+# With no explicit mmproj_path, the standard decoder prefers the sibling BF16
+# projector if present, otherwise its Q8_0 projector. Other checkpoints need their exact matching projector.
 # [asr.qwen3-asr]
 # language = "ja"  # Default; set "auto" for spoken-language detection.
 # model_path = "models/qwen3-asr/Qwen3-ASR-1.7B-Q8_0.gguf"
-# mmproj_path = "models/qwen3-asr/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf"
+# mmproj_path = "models/qwen3-asr/mmproj-Qwen3-ASR-1.7B-BF16.gguf"  # Optional pin; Q8_0 also supported.
 # server_path = ".runtime/llama-b12719-cuda12/llama-server.exe"
 # threads = 4
 # cuda_device = 0

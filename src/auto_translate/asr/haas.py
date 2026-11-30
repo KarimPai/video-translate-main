@@ -14,6 +14,7 @@ import time
 import unicodedata
 import wave
 from collections import deque
+from pathlib import Path
 
 import httpx
 import numpy as np
@@ -142,13 +143,21 @@ class HaasASR:
         executable = resolve_speech_executable(cfg.speech_server_path or cfg.server_path or None)
         device = "gpu" if cfg.cuda_device >= 0 else "cpu"
 
+        model_name = cfg.model_path.strip() or "haas-ja-v1.0"
+        if model_name.lower().endswith(".gguf"):
+            checkpoint = Path(model_name).expanduser().resolve()
+            if not checkpoint.is_file():
+                raise HaasError(f"Configured Haas GGUF does not exist: {checkpoint}")
+            model_name = str(checkpoint)
         self.server = SpeechCppServer(
-            model_name="haas-ja-v1.0",
+            model_name=model_name,
             executable=executable,
             device=device,
             threads=cfg.threads,
             startup_timeout_s=cfg.startup_timeout_s,
         )
+        self.server.keywords = tuple(cfg.haas_keywords)
+        self.server.noise_reduction = cfg.haas_noise_reduction
         try:
             self.server.start()
             # Warmup with silent audio to reserve encoder workspace (reduced for faster startup)
@@ -161,9 +170,10 @@ class HaasASR:
         except BaseException:
             self.close()
             raise
-        update_metrics(workers={"asr": "ready (Haas-ja-v1.0)"})
-        log.info("Haas-ja-v1.0 ready (pid=%s, device=%s, context biasing unsupported)",
-                 self.server.process.pid, device)
+        update_metrics(workers={"asr": f"ready ({Path(model_name).name})"})
+        log.info("Haas %s ready (pid=%s, device=%s, keywords=%d, enhancement=%s)",
+                 model_name, self.server.process.pid, device, len(cfg.haas_keywords),
+                 cfg.haas_noise_reduction or "off")
 
     def set_context(self, context: str) -> None:
         """Explicitly report unsupported context hints instead of pretending to apply them."""
@@ -249,6 +259,7 @@ class HaasASR:
             try:
                 text, timing = self.server.transcribe_with_timing(
                     wav, timeout=max(0.0, deadline - time.monotonic()),
+                    **({"use_keywords": False} if self.cfg.haas_keywords else {}),
                 )
             except (httpx.HTTPError, SpeechServerError, TimeoutError, ValueError) as exc:
                 if self._closed:

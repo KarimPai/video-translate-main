@@ -491,6 +491,19 @@ def vad_for_source(cfg: VadConfig, *, live: bool) -> VadConfig:
 
 
 @dataclass
+class ItnConfig:
+    """Shared, deterministic numeric formatting for the subtitle pipeline."""
+
+    enabled: bool = True
+    japanese: bool = True
+    english: bool = True
+
+    def __post_init__(self):
+        if any(type(value) is not bool for value in (self.enabled, self.japanese, self.english)):
+            raise ValueError("ITN settings must be boolean")
+
+
+@dataclass
 class Config:
     """Root configuration with backend-agnostic model selection."""
 
@@ -510,6 +523,7 @@ class Config:
     translate_profiles: dict[str, dict] = field(default_factory=dict)
     stats_interval_s: float = 30.0
     vad_explicit_keys: frozenset[str] = field(default_factory=frozenset)
+    itn: ItnConfig = field(default_factory=ItnConfig)
 
     def __post_init__(self):
         if (isinstance(self.stats_interval_s, bool)
@@ -535,7 +549,7 @@ def load_config(path: Path) -> Config:
     known_sections = {section.name for section in fields(Config)}
     table_sections = {
         "models", "diagnostics", "language_filter", "name_fusion", "gpu_budget",
-        "ingest", "vad", "asr", "translate", "output", "mpv",
+        "ingest", "vad", "asr", "translate", "output", "mpv", "itn",
     }
     for key, value in data.items():
         if (key in table_sections or key.startswith(("asr.", "translate."))) and not isinstance(value, dict):
@@ -598,6 +612,7 @@ def load_config(path: Path) -> Config:
         diagnostics=DiagnosticsConfig(**data.get("diagnostics", {})),
         language_filter=LanguageFilterConfig(**data.get("language_filter", {})),
         name_fusion=NameFusionConfig(**data.get("name_fusion", {})),
+        itn=ItnConfig(**data.get("itn", {})),
         gpu_budget=GpuBudgetConfig(**data.get("gpu_budget", {})),
         ingest=IngestConfig(**data.get("ingest", {})),
         vad=VadConfig(**data.get("vad", {})),

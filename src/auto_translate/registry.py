@@ -15,6 +15,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 _QWEN3_ASR_DEFAULT_MODEL = "Qwen3-ASR-1.7B-Q8_0.gguf"
+_QWEN3_ASR_BF16_PROJECTOR = "mmproj-Qwen3-ASR-1.7B-BF16.gguf"
 
 
 @dataclass(frozen=True)
@@ -391,7 +392,8 @@ def _qwen3_asr_factory(config: Any, **kwargs: Any) -> Any:
     """Factory for Qwen3-ASR.
 
     Qwen3-ASR must never inherit Haas's model path from dataclass defaults.
-    Defaults to the standard local Q8_0 checkpoint and its matching projector.
+    Defaults to the standard local Q8_0 checkpoint with BF16 audio projector
+    when available; explicit projector choices are preserved.
     """
     from .asr.qwen3_asr import Qwen3ASR
     from .config import AsrConfig
@@ -426,8 +428,11 @@ def _qwen3_asr_factory(config: Any, **kwargs: Any) -> Any:
         )
     model_name = Path(model_path).name
     projector_name = f"mmproj-{model_name}"
+    allowed_projectors = {projector_name.casefold()}
+    if model_name.casefold() == _QWEN3_ASR_DEFAULT_MODEL.casefold():
+        allowed_projectors.add(_QWEN3_ASR_BF16_PROJECTOR.casefold())
     if (model_name.casefold().startswith("mmproj-")
-            or Path(mmproj_path).name.casefold() != projector_name.casefold()):
+            or Path(mmproj_path).name.casefold() not in allowed_projectors):
         raise ValueError(
             f"Qwen3-ASR model and mmproj do not match: {model_name} and "
             f"{Path(mmproj_path).name}. Use the matching projector {projector_name}."
@@ -480,11 +485,15 @@ def _find_qwen3_asr_model() -> str:
 
 
 def _find_qwen3_asr_mmproj(model_path: str) -> str:
-    """Infer a projector only beside the selected checkpoint."""
+    """Prefer BF16 for standard Q8_0; otherwise infer the exact sibling."""
     model = Path(model_path).expanduser()
-    projector = model.with_name(f"mmproj-{model.name}")
-    if projector.is_file() and projector.resolve().parent == model.resolve().parent:
-        return str(projector)
+    names = [f"mmproj-{model.name}"]
+    if model.name.casefold() == _QWEN3_ASR_DEFAULT_MODEL.casefold():
+        names.insert(0, _QWEN3_ASR_BF16_PROJECTOR)
+    for name in names:
+        projector = model.with_name(name)
+        if projector.is_file() and projector.resolve().parent == model.resolve().parent:
+            return str(projector)
     return ""
 
 

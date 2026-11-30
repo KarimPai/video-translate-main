@@ -291,6 +291,9 @@ class AsrConfig:
     # Qwen-only experimental: re-decode two shorter windows after a mechanically
     # invalid Japanese hypothesis; off until verified against real audio.
     recover_rejected_speech: bool = False
+    # Qwen only: conservative post-ASR correction and CUDA attention control.
+    qwen_name_correction: bool = True
+    qwen_flash_attention: bool = True
     # Qwen3-ASR only: "auto" lets the model detect the spoken language; "ja"
     # prefills Japanese so English game audio can no longer flip a cue to
     # another language (other backends ignore it).
@@ -333,6 +336,8 @@ class AsrConfig:
             raise ValueError("asr.context_retry_limit must be 0 or 1")
         if type(self.recover_rejected_speech) is not bool:
             raise ValueError("asr.recover_rejected_speech must be a boolean")
+        if type(self.qwen_name_correction) is not bool or type(self.qwen_flash_attention) is not bool:
+            raise ValueError("Qwen name correction and Flash Attention switches must be boolean")
         if self.language not in ("auto", "ja"):
             raise ValueError("asr.language must be 'auto' or 'ja'")
         if type(self.context_size) is not int or not 1024 <= self.context_size <= 32768:

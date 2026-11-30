@@ -164,6 +164,10 @@ emergency_free_gb = 0.25
 sample_interval_s = 3.0
 
 [vad]
+# DeNA Dialogue uses a recall-first bundled Silero profile by default.
+# Set false to compare your shared VAD configuration (including Silero 6.3).
+# haas_dialogue_sensitive = true
+# log_coverage = false  # Dialogue always logs ten-second VAD summaries
 device = "cpu"
 # Optional official ONNX model file (or directory containing silero_vad.onnx).
 # Empty retains bundled Silero Lite. Requires existing CPU onnxruntime (asr extra).

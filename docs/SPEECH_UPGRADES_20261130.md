@@ -96,3 +96,17 @@ or quality improvement is claimed until those tests pass.
 
 Rollback by selecting Haas — Original, clearing model_dir, haas_keywords and
 haas_noise_reduction, and restoring the previous speech_server_path.
+
+
+## Dialogue recall-first VAD experiment
+
+Dialogue now uses a session-only sensitive profile by default: bundled Lite Silero,
+threshold at most 0.18, exit at most 0.10, minimum speech at most 96 ms, pause at
+most 300 ms, at most two smoothing frames, and a 7-second soft / 8-second hard
+cap (unless explicitly overridden via CLI). Dynamic threshold and VAD-negative
+probing are disabled. Original Haas and other backends retain their own settings.
+Set `[vad] haas_dialogue_sensitive = false` (as a TOML key inside the existing
+[vad] section) to compare the shared settings and optional Silero 6.3 model.
+Ten-second VAD coverage summaries and INFO-level ASR rejection reasons distinguish
+segmentation gaps from rejected transcriptions; these are not speech ground truth.
+No speculative missed-speech decoding has been enabled.

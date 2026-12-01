@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import math
 import re
 import time
 import wave
@@ -63,6 +62,9 @@ def summarize(records: list[dict]) -> list[dict]:
                 "missing_speech_rate": sum(not r["hypothesis"] for r in speech) / len(speech) if speech else None,
                 "false_speech_rate": sum(bool(r["hypothesis"]) for r in quiet) / len(quiet) if quiet else None,
                 "mean_decode_s": sum(r["elapsed_s"] for r in group) / len(group),
+                "name_hits": sum(r.get("name_hits", 0) for r in group),
+                "name_reference_mentions": sum(r.get("name_reference_mentions", 0) for r in group),
+                "name_false_insertions": sum(r.get("name_false_insertions", 0) for r in group),
             })
     return summaries
 
@@ -76,6 +78,8 @@ def main(argv=None):
     parser.add_argument("--model", help="Explicit Qwen decoder GGUF")
     parser.add_argument("--mmproj", help="Matching explicit audio projector GGUF")
     parser.add_argument("--vocabulary", default="", help="Reviewed scene-specific comma-separated names")
+    parser.add_argument("--name", action="append", default=[],
+                        help="Exact verified name spelling to score (repeatable; no phonetic guessing)")
     parser.add_argument("--variants", nargs="+", choices=("auto", "ja", "ja_hint", "ja_cache", "ja_no_flash", "ja_verify"),
                         default=["auto", "ja", "ja_cache", "ja_no_flash"])
     args = parser.parse_args(argv)
@@ -86,6 +90,7 @@ def main(argv=None):
     if bool(args.model) != bool(args.mmproj):
         parser.error("Specify model and matching projector together")
     rows = verified_rows(args.sheet, args.audio_dir)
+    names = list(dict.fromkeys(normalize_text(name) for name in args.name if normalize_text(name)))
     from auto_translate.config import get_backend_config, load_config
     from auto_translate.registry import get_default_registry
     base = get_backend_config(load_config(args.config), "asr", "qwen3-asr")
@@ -116,10 +121,17 @@ def main(argv=None):
                         "hypothesis": hypothesis, "raw": raw, "language": model.last_detected_language,
                         "rejection": model.last_rejection, "elapsed_s": elapsed,
                         "errors": edit_distance(reference, hypothesis) if truth == "yes" else 0,
+                        "name_reference_mentions": sum(reference.count(name) for name in names),
+                        "name_hits": sum(min(reference.count(name), hypothesis.count(name)) for name in names),
+                        "name_false_insertions": sum(max(0, hypothesis.count(name) - reference.count(name))
+                                                     for name in names),
                     })
         finally:
             model.close()
     summary = summarize(records)
+    for row in summary:
+        row["name_recall"] = (row["name_hits"] / row["name_reference_mentions"]
+                              if row["name_reference_mentions"] else None)
     repeat_disagreements = []
     for variant in dict.fromkeys(r["variant"] for r in records):
         first = {r["id"]: r for r in records if r["variant"] == variant and r["repeat"] == 1}

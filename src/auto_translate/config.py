@@ -298,6 +298,8 @@ class AsrConfig:
     qwen_flash_attention: bool = True
     qwen_context_bias: bool = True
     qwen_cache_prompt: bool = False
+    # Independent live segmentation default for Japanese Qwen playback.
+    qwen_live_max_utterance_s: float = 10.0
     # Optional independent acoustic check of name-biased or forced-JA output.
     qwen_verify_hints: bool = False
     # Conservative recovery for token-limit failures; legacy mode remains available.
@@ -360,6 +362,9 @@ class AsrConfig:
             raise ValueError("asr.recover_rejected_speech must be a boolean")
         if type(self.qwen_name_correction) is not bool or type(self.qwen_flash_attention) is not bool:
             raise ValueError("Qwen name correction and Flash Attention switches must be boolean")
+        if (type(self.qwen_live_max_utterance_s) not in (int, float)
+                or not 3 <= self.qwen_live_max_utterance_s <= 12):
+            raise ValueError("asr.qwen_live_max_utterance_s must be in 3..12")
         for name in ("qwen_context_bias", "qwen_cache_prompt", "qwen_verify_hints"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"asr.{name} must be boolean")
@@ -513,11 +518,14 @@ def vad_for_haas_game_audio(cfg: VadConfig, *, explicit_threshold: bool | None =
 
 
 def vad_for_qwen_game_audio(cfg: VadConfig, *, live: bool,
-                            explicit_keys: set[str] | frozenset[str]) -> VadConfig:
-    """Shorter default VOD windows, respecting every explicit user setting."""
+                            explicit_keys: set[str] | frozenset[str],
+                            live_cap_s: float | None = None) -> VadConfig:
+    """Backend live cap and shorter VOD defaults; preserve explicit VOD limits."""
     if live:
-        return replace(cfg, max_utterance_s=(
-            cfg.max_utterance_s if "live_max_utterance_s" in explicit_keys else 10.0))
+        if live_cap_s is None:
+            return cfg
+        return replace(cfg, max_utterance_s=live_cap_s,
+                       adaptive_split_s=min(cfg.adaptive_split_s, live_cap_s))
     updates = {}
     if "max_utterance_s" not in explicit_keys:
         updates["max_utterance_s"] = min(cfg.max_utterance_s, 12.0)

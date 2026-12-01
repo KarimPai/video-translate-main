@@ -43,6 +43,28 @@ class StreamContext:
         return "\n".join(part for part in (self.title, self.channel, self.host, *self.cast) if part)
 
 
+def scoped_haas_keywords(context: StreamContext, pairs: list[str],
+                         limit: int = 6) -> list[str]:
+    """Select verified pairs only; never infer Japanese readings from metadata."""
+    if limit <= 0:
+        return []
+    source = context.recognition_text().casefold()
+    selected = []
+    seen = set()
+    for pair in pairs:
+        written, sep, reading = pair.partition("=")
+        written, reading = written.strip(), reading.strip()
+        if not sep or not written or not reading or written.casefold() not in source:
+            continue
+        key = written.casefold()
+        if key not in seen:
+            selected.append(f"{written}={reading}")
+            seen.add(key)
+        if len(selected) >= limit:
+            break
+    return selected
+
+
 def describe_stream(metadata: dict[str, Any] | None, glossary: Glossary | None = None) -> StreamContext:
     meta = metadata or {}
     title = " ".join(str(meta.get("title") or "").split())[:160]

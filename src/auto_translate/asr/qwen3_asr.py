@@ -1012,7 +1012,7 @@ class Qwen3ASR:
             "temperature": 0.0 if not probe else 0.3,
             "max_tokens": max_tokens,
             "stream": False,
-            "cache_prompt": getattr(self.cfg, "qwen_cache_prompt", False),
+            "cache_prompt": getattr(getattr(self, "cfg", None), "qwen_cache_prompt", False),
         }
 
         if getattr(self, "_reliable_decode", False) and not probe:

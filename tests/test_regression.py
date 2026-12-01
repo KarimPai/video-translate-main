@@ -2293,8 +2293,9 @@ def test_premature_vod_eof_detected_on_exit_code_0():
     assert "premature_eof" in source, (
         "_read_session should detect premature VOD EOF"
     )
-    assert "expected * 0.9" in source or "expected*0.9" in source, (
-        "Premature EOF threshold should compare decoded vs expected duration"
+    assert "_vod_eof_tolerance_s(" in source
+    assert "expected - processed_seconds > tolerance_s" in source, (
+        "Premature EOF must compare the remaining duration against the bounded tolerance"
     )
 
 
@@ -2649,17 +2650,17 @@ def test_premature_eof_calculation_with_resume():
     expected = source_duration - session_start  # 3600s
     processed = 3600.0  # decoded all remaining audio
 
-    # The check: processed < expected * 0.9
-    # 3600 < 3600 * 0.9 = 3240? No → NOT premature EOF (correct)
-    is_premature = processed < expected * 0.9
+    from auto_translate.ingest import _vod_eof_tolerance_s
+
+    tolerance = _vod_eof_tolerance_s(source_duration, remote=True)
+    is_premature = expected - processed > tolerance
     assert not is_premature, (
         "Successful retry should not be flagged as premature EOF"
     )
 
     # Contrast: if using source.start_s = 0 (the bug)
     buggy_expected = source_duration - 0  # 7200s
-    buggy_premature = processed < buggy_expected * 0.9
-    # 3600 < 6480? Yes → FALSE premature EOF (the bug)
+    buggy_premature = buggy_expected - processed > tolerance
     assert buggy_premature, "Buggy formula should falsely flag as premature EOF"
 
 
@@ -2670,8 +2671,9 @@ def test_premature_eof_detects_actual_expiry():
     expected = source_duration - session_start  # 7200s
     processed = 1800.0  # URL expired at 25%
 
-    is_premature = processed < expected * 0.9
-    # 1800 < 6480? Yes → premature EOF (correct)
+    from auto_translate.ingest import _vod_eof_tolerance_s
+
+    is_premature = expected - processed > _vod_eof_tolerance_s(source_duration, remote=True)
     assert is_premature, "Should detect URL expiry at 25% of VOD"
 
 
@@ -3024,6 +3026,7 @@ def test_qwen_auto_language_metadata_is_not_displayed_and_no_forced_language():
     instance = _make_qwen3_with_server({
         "choices": [{"message": {"content": "language English<asr_text>We should go home."}, "finish_reason": "stop"}],
     })
+    instance.cfg.language = "auto"
     with mock.patch.object(instance.server.client, "post",
                            wraps=instance.server.client.post) as send:
         result = instance._transcribe_impl(np.zeros(16000, dtype=np.float32))

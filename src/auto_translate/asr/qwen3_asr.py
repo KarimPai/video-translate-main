@@ -159,15 +159,21 @@ def recover_truncated_prefix(raw: str, duration_s: float) -> tuple[str, str]:
         return "und", ""
     original = raw.split("<asr_text>", 1)[-1].replace("<|im_end|>", "").strip()
     original = " ".join(unicodedata.normalize("NFC", original).split())
-    loop = re.search(r"([ぁ-ヺー一-鿿]{1,12}?)\1{7,}", original)
-    if loop and loop[1] not in ("はい", "うん", "待って", "いや", "だめ"):
+    trimmed = trim_repetition_tail(original)
+    loop_found = trimmed != original
+    if loop_found:
+        text = trimmed
+    for loop in re.finditer(r"([ぁ-ヺー一-鿿]{1,12}?)\1{7,}", original):
+        if loop[1] in ("はい", "うん", "待って", "いや", "だめ"):
+            continue
         tail = original[loop.end():].rstrip("。！？!?")
         prefix = original[:loop.start()].rstrip()
         if (len(loop[0]) >= 18 and len(prefix) >= 3
                 and len(tail) < len(loop[1]) and loop[1].startswith(tail)):
             text = prefix
-    # If the normal parser removed a loop, keep its independent prefix.
-    if text == original:
+            loop_found = True
+            break
+    if not loop_found:
         ends = list(re.finditer(r"[。！？!?]|(?<!\d)\.(?!\d)", text))
         if not ends:
             return "und", ""
@@ -458,7 +464,8 @@ class Qwen3ASR:
     def _transcribe_with_retries(
         self, audio: np.ndarray, probe: bool, deadline: float, generation: int,
     ) -> str:
-        for attempt in range(4):
+        attempts = 2 if getattr(self, "_reliable_decode", False) else 4
+        for attempt in range(attempts):
             try:
                 return self._decode_with_recovery(audio, probe, deadline, generation)
             except httpx.HTTPError as exc:
@@ -468,8 +475,8 @@ class Qwen3ASR:
                              or (status is not None and 500 <= status < 600))
                 if not transient:
                     raise Qwen3ASRError(f"Qwen3-ASR permanent HTTP failure: {exc}") from exc
-                log.warning("Qwen3-ASR transient HTTP failure (attempt %d/4): %s", attempt + 1, exc)
-            if attempt < 3:
+                log.warning("Qwen3-ASR transient HTTP failure (attempt %d/%d): %s", attempt + 1, attempts, exc)
+            if attempt + 1 < attempts:
                 try:
                     self._wait_retry(0.5 * (attempt + 1), deadline, generation)
                 except _UtteranceDeadline as exc:

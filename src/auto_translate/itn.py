@@ -106,6 +106,8 @@ def normalize_japanese_numbers(text: str) -> str:
         if re.match(rf"[、,]\s*[{_JCH}]", after) or re.search(rf"[{_JCH}][、,]\s*$", before):
             return m[0]
         counter = _JCOUNTER.match(after)
+        if counter and counter.group() == "つ" and after.startswith("つぎ"):
+            return m[0]
         # A numeric counter, explicit sign, or a clear phrase boundary is
         # required; unknown kanji/kana compounds are not numeric evidence.
         boundary = not after or bool(re.match(r"[\s。、！？!?…）」』）:：;；]", after))
@@ -134,10 +136,17 @@ def normalize_japanese_numbers(text: str) -> str:
 
 
 _EONES = dict(zip(
-    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
+    [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+        "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+        "seventeen", "eighteen", "nineteen",
+    ],
     range(20),
 ))
-_ETENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
+_ETENS = dict(zip(
+    ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"],
+    range(20, 100, 10),
+))
 _ESCALES = {"thousand": 10**3, "million": 10**6, "billion": 10**9, "trillion": 10**12}
 _EWORD = "|".join((*_EONES, *_ETENS, "hundred", *_ESCALES))
 _EDIGITS = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
@@ -152,12 +161,12 @@ _EPROTECTED = re.compile(
     r"Five Nights at Freddy['’]s|Seven Deadly Sins|Seven Eleven|Three Kingdoms|"
     r"Two Steps From Hell|Five Guys|High Five|zero in on|at sixes and sevens|one another|one of|"
     r"one and the same|one way or another|for one|no one|the one|this one|that one|"
-    r"which one|each one|every one|any one|some one|another one)\b", re.I
+    r"which one|each one|every one|any one|some one|another one)\b", re.IGNORECASE
 )
 _EONE_CONTEXT = re.compile(
     r"^\s+(?:more|less|other|single|second|minute|hour|day|week|month|year|"
     r"person|player|enemy|friend|member|item|thing|time|dollar|yen|percent|"
-    r"point|round|shot|kill|level|million|thousand|hundred|billion|trillion)\b", re.I
+    r"point|round|shot|kill|level|million|thousand|hundred|billion|trillion)\b", re.IGNORECASE
 )
 
 
@@ -278,16 +287,18 @@ def normalize_english_numbers(text: str) -> str:
         if tokens[0] in ("minus", "negative", "plus"):
             sign = "-" if tokens.pop(0) in ("minus", "negative") else "+"
             # Don't turn a subtraction phrase into an adjacent signed number.
-            if re.search(rf"\b(?:{_ETOKEN})\s+$", text[:m.start()], re.I):
+            if re.search(rf"\b(?:{_ETOKEN})\s+$", text[:m.start()], re.IGNORECASE):
                 return raw
-        if tokens == ["one"] and not sign:
-            if not (_EONE_CONTEXT.match(text[m.end():]) or text.strip(" .!?") == raw):
-                return raw
-        if tokens == ["zero"] and not sign and re.match(r"\s+in\b", text[m.end():], re.I):
+        if (tokens == ["one"] and not sign
+                and not (_EONE_CONTEXT.match(text[m.end():]) or text.strip(" .!?") == raw)):
+            return raw
+        if tokens == ["zero"] and not sign and re.match(
+                r"\s+in\b", text[m.end():], re.IGNORECASE):
             return raw
         result = _e_parse(tokens)
         return sign + result if result is not None else raw
 
     value = _EPAT.sub(replace, text)
     # Percent is a unit spelling, not an arithmetic operation.
-    return re.sub(r"(?<![\w.])([+-]?[0-9]+(?:\.[0-9]+)?)\s+percent\b", r"\1%", value, flags=re.I)
+    return re.sub(r"(?<![\w.])([+-]?[0-9]+(?:\.[0-9]+)?)\s+percent\b", r"\1%", value,
+                  flags=re.IGNORECASE)

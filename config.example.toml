@@ -127,6 +127,40 @@ style = ""
 # cuda_device = 0
 # startup_timeout_s = 180
 
+# Ruby-ASR 1.7B Subtitle profile — native prompt, automatic language detection.
+# Prepare the pinned Subtitle decoder and its own BF16 projector with
+# scripts/prepare_ruby_asr.py; do not use a Qwen/Qwen-JA projector.
+# Set asr_backend = "ruby-asr" in [models] to use it:
+# [asr.ruby-asr]
+# model_path = "models/ruby-asr/Ruby-ASR-1.7B-Subtitle-Q8_0.gguf"
+# mmproj_path = "models/ruby-asr/mmproj-Ruby-ASR-1.7B-Subtitle-BF16.gguf"
+# language = "auto"
+# context_size = 4096
+# qwen_context_bias = false  # Ruby contextual hints are not enabled
+# qwen_reliable_decode = true
+# qwen_recovery_attempts = 1  # At most one bounded Ruby split recovery
+# qwen_token_min = 128
+# qwen_token_max = 1024  # Ruby-only ceiling for surface text plus furigana
+# qwen_tokens_per_second = 80.0
+# response_timeout_s = 30.0  # Ruby-specific utterance deadline
+# Ruby VOD VAD defaults; shared [vad] values explicitly configured by users win.
+# ruby_vad_threshold = 0.28
+# ruby_vad_exit_threshold = 0.16
+# ruby_vad_min_speech_ms = 120
+# ruby_vad_min_silence_ms = 350
+# ruby_vad_speech_pad_ms = 300
+# ruby_vad_soft_cap_s = 8.0
+# ruby_vad_hard_cap_s = 10.0
+# ruby_vad_dynamic = true
+# ruby_vad_negative_probe = false
+# ruby_vad_live_soft_cap_s = 8.0
+# ruby_vad_live_hard_cap_s = 10.0
+# qwen_flash_attention = true  # CUDA only; disable if unsupported
+# server_path = ".runtime/llama-b12719-cuda12/llama-server.exe"
+# threads = 4
+# cuda_device = 0
+# startup_timeout_s = 180
+
 # Hy-MT2 7B profile — multilingual translation model (~4.5GB VRAM)
 # Uses Chinese prompt templates; no system prompt needed
 # To use Hy-MT2, set translate_backend = "hymt" in [models] and uncomment:

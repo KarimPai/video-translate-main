@@ -23,6 +23,7 @@ The `main` branch is the active implementation. Models run locally; YouTube play
 | ASR | `haas` (default) | Haas-ja-v1.0 / speech.cpp (Vulkan) |
 | ASR | `haas-dialogue` | DeNA Haas Dialogue / speech.cpp (experimental local GGUF) |
 | ASR | `qwen3-asr` | Qwen3-ASR 1.7B / llama.cpp (CUDA), matching audio projector required |
+| ASR | `ruby-asr` | Ruby-ASR 1.7B Subtitle / llama.cpp (CUDA), matching BF16 audio projector required |
 | ASR | `whisper` | Whisper Large-v3 Turbo / faster-whisper |
 | Translation | `gemma4` (default) | Gemma 4 E4B / llama.cpp |
 | Translation | `plamo` | PLaMo 3 Translate 2B / llama.cpp |
@@ -84,6 +85,7 @@ translate_backend = "plamo"
 ```
 
 - Configure `[asr.qwen3-asr]` with a compatible GGUF model, its matching `mmproj_path`, and server executable. If multiple checkpoints exist, explicitly select the matching model/projector pair. Japanese decoding (`language = "ja"`) is the default; set `language = "auto"` for automatic detection if English dialogue or game audio produces false Japanese text.
+- Ruby-ASR is a separate Subtitle-only backend: run `uv run python scripts/prepare_ruby_asr.py` to prepare the pinned decoder and matching BF16 projector, then select `ruby-asr` in the GUI or `[models]`. It uses native automatic language detection and does not inject contextual hints; preparation prerequisites and runtime limitations are in [the Ruby-ASR guide](docs/RUBY_ASR.md).
 - Configure `[translate.plamo]` with the desired PLaMo 2B model and compatible llama.cpp runtime. PLaMo 8B uses `[translate.plamo8b]`.
 - Both PLaMo backends use native translation style without a custom style prompt; glossary, context and decoding settings are retained.
 - Hy-MT3 uses Tencent's official English translation template and recommended 1.8B decoding parameters. Put the official GGUF at `models/hy-mt/Hy-MT3-1.8B-Q8_0.gguf` and select `hymt3`; it uses one slot, Flash Attention, and Q8 KV cache. After selecting `hymt3` in `config.toml`, `uv run python -m auto_translate.models` verifies the configured file, checks the Hugging Face cache, and downloads only if needed. Hy-MT2 remains available as `hymt`.
@@ -117,6 +119,12 @@ uv run video-translate "https://www.youtube.com/watch?v=VIDEO_ID" --mpv --video-
 
 ```powershell
 uv run video-translate "https://www.youtube.com/watch?v=VIDEO_ID" --mpv --asr-backend qwen3-asr --translate-backend plamo
+```
+
+Ruby-ASR Subtitle with PLaMo 2B:
+
+```powershell
+uv run video-translate "https://www.youtube.com/watch?v=VIDEO_ID" --mpv --asr-backend ruby-asr --translate-backend plamo --asr-language auto
 ```
 
 Use `uv run video-translate --help` for playback, live/VOD, model-path, and diagnostics options. The CLI accepts a local media path as its positional source argument.

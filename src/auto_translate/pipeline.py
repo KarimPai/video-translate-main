@@ -20,9 +20,9 @@ from .asr.quality_guard import transcript_problem
 from .asr.qwen3_asr import Qwen3ASR
 from .asr.whisper_turbo import WhisperASR
 from .config import Config, ItnConfig, vad_for_source
-from .itn import normalize_japanese_numbers
 from .gui_control import emit_event
 from .ingest import Ingest
+from .itn import normalize_japanese_numbers
 from .output.base import Output
 from .runtime_diagnostics import increment_counter, record_event, update_metrics
 from .session_cache import SessionSubtitleCache
@@ -224,7 +224,7 @@ def _intentional_asr_rejection(reason: str | None) -> bool:
 
 
 def _raw_transcript(asr) -> str:
-    raw = getattr(asr, "last_raw_transcript", "")
+    raw = getattr(asr, "last_raw_transcript", "") or getattr(asr, "last_model_output", "")
     return raw if isinstance(raw, str) else ""
 
 
@@ -553,6 +553,16 @@ def run_asr(
     def corrected(text, end_s, *, vad_confidence, probe):
         if qwen_name_correction is None:
             return text
+        readings_for = getattr(asr, "readings_for", None)
+        if callable(readings_for):
+            readings = readings_for(text)
+            backend = getattr(asr, "backend_name", "qwen3-asr")
+            if backend == "ruby-asr":
+                log.debug("Ruby output raw=%r surface=%r language=%s readings=%s",
+                          getattr(asr, "last_raw_transcript", ""), text,
+                          getattr(asr, "last_detected_language", "und"), readings)
+            return qwen_name_correction.apply(text, end_s, vad_confidence=vad_confidence,
+                                               probe=probe, readings=readings, backend=backend)
         return qwen_name_correction.apply(text, end_s, vad_confidence=vad_confidence, probe=probe)
 
     while True:
@@ -669,8 +679,8 @@ def run_asr(
                     text = asr.recover_dialogue(
                         utt.audio, text, probe=utt.probe, vad_confidence=utt.vad_confidence,
                         deadline=utterance_deadline,
-                        cancelled=lambda: cancelled(utt.generation) or (
-                            live and _expired_live_cue(utt, playback_position, live_late_window_s)),
+                        cancelled=lambda current_utt=utt: cancelled(current_utt.generation) or (
+                            live and _expired_live_cue(current_utt, playback_position, live_late_window_s)),
                     )
                     if cancelled(utt.generation):
                         break
@@ -975,6 +985,7 @@ def run_translate(
     complete_speech_cb: Callable[[float, float, int], None] | None = None,
     worker_state: "WorkerState | None" = None,
     itn: ItnConfig | None = None,
+    asr_backend_name: str | None = None,
 ) -> None:
     """Translate transcripts while retaining recent context and forwarding progress.
 
@@ -1103,7 +1114,11 @@ def run_translate(
         # raw decoder memory or speculative/foreign audio. All backends and
         # recovered spans share this boundary.
         if ja_itn:
-            tr = replace(tr, ja=normalize_japanese_numbers(tr.ja))
+            original_ja = tr.ja
+            normalized_ja = normalize_japanese_numbers(original_ja)
+            if asr_backend_name == "ruby-asr" and normalized_ja != original_ja:
+                log.debug("Ruby ITN: %r -> %r", original_ja, normalized_ja)
+            tr = replace(tr, ja=normalized_ja)
 
         # A cached Subtitle already includes its Japanese transcript and
         # English translation; do not translate the same VOD cue again.
@@ -1153,6 +1168,9 @@ def run_translate(
                 model_started = time.monotonic()
                 if callable(set_position):
                     set_position(tr.start_s)
+                if asr_backend_name == "ruby-asr":
+                    log.debug("Ruby translation input=%r context_lines=%d",
+                              tr.ja, len(history) if context_lines else 0)
                 en = translator.translate(tr.ja, list(history) if context_lines else [])
                 update_metrics(stages={"mt_s": time.monotonic() - model_started})
                 consecutive_failures = 0
@@ -1278,6 +1296,11 @@ def run_translate(
                 )
 
         tr.timings.mt_end = time.monotonic()
+        if asr_backend_name == "ruby-asr":
+            log.debug("Ruby pipeline timings ASR=%.3fs translate=%.3fs queue=%.3fs",
+                      tr.timings.asr_end - tr.timings.asr_start,
+                      tr.timings.mt_end - tr.timings.mt_start,
+                      tr.timings.mt_queue_wait)
         record_event("translation_complete", generation=tr.generation,
                      elapsed_s=tr.timings.mt_end-tr.timings.mt_start,
                      source_start_s=tr.start_s, speech_start_s=tr.speech_start_s,
@@ -1580,6 +1603,7 @@ def run(
                 complete_speech_cb,
                 mt_worker_state,
                 cfg.itn,
+                cfg.models.asr_backend,
             ),
             name="translate",
             daemon=True,

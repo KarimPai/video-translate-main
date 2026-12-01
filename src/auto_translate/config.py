@@ -310,6 +310,19 @@ class AsrConfig:
     qwen_tokens_per_second: float = 20.0
     qwen_recovery_attempts: int = 1
     qwen_recover_empty_short: bool = True
+    # Ruby Subtitle can emit aligned readings in addition to surface text.
+    # These are applied only by the Ruby game-audio VAD profile.
+    ruby_vad_threshold: float = 0.28
+    ruby_vad_exit_threshold: float = 0.16
+    ruby_vad_min_speech_ms: int = 120
+    ruby_vad_min_silence_ms: int = 350
+    ruby_vad_speech_pad_ms: int = 300
+    ruby_vad_soft_cap_s: float = 8.0
+    ruby_vad_hard_cap_s: float = 10.0
+    ruby_vad_dynamic: bool = True
+    ruby_vad_negative_probe: bool = False
+    ruby_vad_live_soft_cap_s: float = 8.0
+    ruby_vad_live_hard_cap_s: float = 10.0
     # Opt-in only: verify installed server support before setting these.
     qwen_repeat_penalty: float | None = None
     qwen_dry_multiplier: float | None = None
@@ -375,13 +388,31 @@ class AsrConfig:
         if type(self.qwen_reliable_decode) is not bool or type(self.qwen_recover_empty_short) is not bool:
             raise ValueError("Qwen recovery switches must be boolean")
         if (type(self.qwen_token_min) is not int or type(self.qwen_token_max) is not int
-                or not 32 <= self.qwen_token_min <= self.qwen_token_max <= 512):
-            raise ValueError("Qwen token bounds must be integers in 32..512")
+                or not 32 <= self.qwen_token_min <= self.qwen_token_max <= 1024):
+            raise ValueError("ASR token bounds must be integers in 32..1024")
         if (type(self.qwen_tokens_per_second) not in (int, float)
-                or not 1 <= self.qwen_tokens_per_second <= 64):
-            raise ValueError("Qwen tokens per second must be in 1..64")
+                or not 1 <= self.qwen_tokens_per_second <= 128):
+            raise ValueError("ASR tokens per second must be in 1..128")
         if type(self.qwen_recovery_attempts) is not int or self.qwen_recovery_attempts not in (0, 1):
             raise ValueError("Qwen recovery attempts must be 0 or 1")
+        if (type(self.ruby_vad_threshold) not in (int, float)
+                or not 0.16 <= self.ruby_vad_threshold <= 1
+                or type(self.ruby_vad_exit_threshold) not in (int, float)
+                or not 0 <= self.ruby_vad_exit_threshold <= self.ruby_vad_threshold):
+            raise ValueError("Ruby VAD thresholds are invalid")
+        for name in ("ruby_vad_min_speech_ms", "ruby_vad_min_silence_ms", "ruby_vad_speech_pad_ms"):
+            if type(getattr(self, name)) is not int or getattr(self, name) < 0:
+                raise ValueError(f"asr.{name} must be a nonnegative integer")
+        for name in ("ruby_vad_soft_cap_s", "ruby_vad_hard_cap_s",
+                     "ruby_vad_live_soft_cap_s", "ruby_vad_live_hard_cap_s"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not math.isfinite(value) or not 3 <= value <= 30:
+                raise ValueError(f"asr.{name} must be finite and in 3..30")
+        if (self.ruby_vad_hard_cap_s < self.ruby_vad_soft_cap_s
+                or self.ruby_vad_live_hard_cap_s < self.ruby_vad_live_soft_cap_s):
+            raise ValueError("Ruby VAD hard caps must not be shorter than their soft caps")
+        if type(self.ruby_vad_dynamic) is not bool or type(self.ruby_vad_negative_probe) is not bool:
+            raise ValueError("Ruby VAD switches must be boolean")
         for name, low, high in (("qwen_repeat_penalty", 1, 2), ("qwen_dry_multiplier", 0, 2)):
             value = getattr(self, name)
             if value is not None and (type(value) not in (int, float) or not low <= value <= high):
@@ -541,6 +572,54 @@ def vad_for_qwen_game_audio(cfg: VadConfig, *, live: bool,
     return replace(cfg, **updates)
 
 
+def vad_for_ruby_game_audio(
+    cfg: VadConfig,
+    *,
+    live: bool,
+    profile: dict,
+    explicit_keys: set[str] | frozenset[str],
+    profile_keys: set[str] | frozenset[str],
+) -> VadConfig:
+    """Apply Ruby's independent VAD defaults without changing other profiles."""
+    if live:
+        soft_default, hard_default = 8.0, 10.0
+        soft_field, hard_field = "ruby_vad_live_soft_cap_s", "ruby_vad_live_hard_cap_s"
+        common_soft, common_hard = "live_max_utterance_s", "live_max_split_extension_s"
+    else:
+        soft_default, hard_default = 8.0, 10.0
+        soft_field, hard_field = "ruby_vad_soft_cap_s", "ruby_vad_hard_cap_s"
+        common_soft, common_hard = "max_utterance_s", "max_split_extension_s"
+
+    defaults = {
+        "threshold": ("ruby_vad_threshold", 0.28),
+        "neg_threshold": ("ruby_vad_exit_threshold", 0.16),
+        "min_speech_ms": ("ruby_vad_min_speech_ms", 120),
+        "min_silence_ms": ("ruby_vad_min_silence_ms", 350),
+        "speech_pad_ms": ("ruby_vad_speech_pad_ms", 300),
+        "dynamic_threshold": ("ruby_vad_dynamic", True),
+    }
+    updates = {}
+    for field_name, (profile_field, default) in defaults.items():
+        if field_name in explicit_keys:
+            continue
+        if profile_field in profile_keys:
+            updates[field_name] = profile[profile_field]
+        else:
+            updates[field_name] = default
+
+    if common_soft not in explicit_keys:
+        updates["max_utterance_s"] = profile.get(soft_field, soft_default)
+    if common_hard not in explicit_keys:
+        soft_cap = updates.get("max_utterance_s", cfg.max_utterance_s)
+        hard_cap = profile.get(hard_field, hard_default)
+        updates["max_split_extension_s"] = max(0.0, hard_cap - soft_cap)
+    if "fallback_s" not in explicit_keys:
+        negative_probe = (profile.get("ruby_vad_negative_probe", False)
+                          if "ruby_vad_negative_probe" in profile_keys else False)
+        updates["fallback_s"] = cfg.fallback_s if negative_probe else 0.0
+    return replace(cfg, **updates)
+
+
 def vad_for_haas_dialogue(cfg: VadConfig) -> VadConfig:
     """Use the same VAD settings as Qwen; enable observation-only diagnostics."""
     return replace(cfg, log_coverage=True)
@@ -632,7 +711,7 @@ def load_config(path: Path) -> Config:
     # but [asr] creates data["asr"] with common keys. Extract profiles from subtables.
     asr_profiles = {}
     translate_profiles = {}
-    known_asr_profiles = {"haas", "haas-dialogue", "qwen3-asr", "whisper"}
+    known_asr_profiles = {"haas", "haas-dialogue", "qwen3-asr", "ruby-asr", "whisper"}
     known_translate_profiles = {"gemma4", "plamo", "plamo8b", "hymt", "hymt3"}
     
     # Check for top-level keys like "asr.qwen3-asr" (non-standard but possible)
@@ -811,6 +890,13 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
     # Explicit Qwen profile or CLI choices still take precedence.
     if backend_type == "asr" and backend_name == "qwen3-asr":
         merged["language"] = "ja"
+    if backend_type == "asr" and backend_name == "ruby-asr":
+        from .ruby_models import DECODER
+        merged.update(model_path=f"models/ruby-asr/{DECODER}", language="auto",
+                      context_size=4096, response_timeout_s=30.0,
+                      qwen_context_bias=False, qwen_reliable_decode=True,
+                      qwen_recovery_attempts=1,
+                      qwen_token_min=128, qwen_token_max=1024, qwen_tokens_per_second=80.0)
     # Layer 2: backend-specific profile overrides common
     merged.update(profile)
     # Layer 3: explicit GUI/CLI overrides (highest priority)
@@ -821,7 +907,7 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
             # Remove model_path override for non-selected backends
             scoped_overrides.pop("model_path", None)
             scoped_overrides.pop("mmproj_path", None)
-        if (backend_type == "asr" and backend_name == "qwen3-asr"
+        if (backend_type == "asr" and backend_name in {"qwen3-asr", "ruby-asr"}
                 and "model_path" in scoped_overrides
                 and scoped_overrides["model_path"] != merged.get("model_path")
                 and "mmproj_path" not in scoped_overrides):

@@ -249,6 +249,13 @@ def _register_builtin_backends(registry: ModelRegistry) -> None:
         ),
     )
 
+    registry.register_asr(
+        "ruby-asr", factory=_ruby_asr_factory,
+        capabilities=BackendCapabilities(runtime="llama_cpp", device="cuda", source_lang="ja",
+                                         description="Ruby-ASR 1.7B Subtitle (CUDA, local GGUF)",
+                                         vram_gb=2.0),
+    )
+
     # Whisper Large-v3 Turbo
     registry.register_asr(
         "whisper",
@@ -439,6 +446,23 @@ def _qwen3_asr_factory(config: Any, **kwargs: Any) -> Any:
 
     context = kwargs.pop("context", "")
     return Qwen3ASR(config, context=context)
+
+
+def _ruby_asr_factory(config: Any, **kwargs: Any) -> Any:
+    from .asr.ruby_asr import RubyASR
+    from .config import AsrConfig, Config, get_backend_config
+    from .model_discovery import models_root
+    from .ruby_models import DECODER, PROJECTOR, validate_pair
+
+    if isinstance(config, dict):
+        defaults = get_backend_config(Config(), "asr", "ruby-asr")
+        config = AsrConfig(**(defaults | config))
+    model = Path(config.model_path).expanduser() if config.model_path else models_root() / "ruby-asr" / DECODER
+    if model == Path("models/ruby-asr") / DECODER and not model.is_file():
+        model = models_root() / "ruby-asr" / DECODER
+    projector = Path(config.mmproj_path) if config.mmproj_path else model.with_name(PROJECTOR)
+    validate_pair(model, projector)
+    return RubyASR(replace(config, model_path=str(model), mmproj_path=str(projector)))
 
 
 def _qwen3_asr_family(path: str) -> str | None:

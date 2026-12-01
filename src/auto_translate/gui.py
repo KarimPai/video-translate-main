@@ -160,12 +160,12 @@ class VideoTranslateWindow(QMainWindow):
     PLAYER_IDLE_TIMEOUT_S = 3.0
     diagnosticsExported = Signal(str, str)
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, preferences: QSettings | None = None):
         super().__init__()
         self.root = root
         # Keep GUI-only choices per project and Windows account, not in tracked
         # config.toml. This also works when the application is packaged as an exe.
-        self._preferences = QSettings("KarimPai", "VideoTranslate")
+        self._preferences = preferences if preferences is not None else QSettings("KarimPai", "VideoTranslate")
         project_id = hashlib.sha256(str(root.resolve()).casefold().encode("utf-8")).hexdigest()[:24]
         self._preferences_prefix = f"projects/{project_id}"
         self._job = None

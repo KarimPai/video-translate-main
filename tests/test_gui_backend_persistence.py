@@ -3,6 +3,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 from auto_translate.gui import VideoTranslateWindow
@@ -34,7 +35,9 @@ def _make_window(tmp_path):
     config_file = tmp_path / "config.toml"
     if not config_file.exists():
         config_file.write_text(_CONFIG, encoding="utf-8")
-    window = VideoTranslateWindow(tmp_path)
+    # Share a real preference store across windows without touching HKCU.
+    preferences = QSettings(str(tmp_path.parent / "gui.ini"), QSettings.Format.IniFormat)
+    window = VideoTranslateWindow(tmp_path, preferences=preferences)
     return window
 
 
@@ -83,6 +86,24 @@ def test_last_picked_asr_and_translator_survive_gui_reopen(tmp_path):
         first.close()
         prefs.remove(prefix)
         prefs.sync()
+
+
+def test_ruby_and_plamo_survive_gui_reopen(tmp_path):
+    root = tmp_path / "subtitle"
+    window = _make_window(root)
+    try:
+        window.asr_backend.setCurrentIndex(window.asr_backend.findData("ruby-asr"))
+        window.mt_backend.setCurrentIndex(window.mt_backend.findData("plamo"))
+        assert "Ruby-ASR 1.7B Subtitle" in window.asr_backend.currentText()
+        assert window.asr_model.text().endswith("Ruby-ASR-1.7B-Subtitle-Q8_0.gguf")
+    finally:
+        window.close()
+    reopened = _make_window(root)
+    try:
+        assert (reopened.asr_backend.currentData(), reopened.mt_backend.currentData()) == ("ruby-asr", "plamo")
+        assert reopened._get_asr_model_override() is None
+    finally:
+        reopened.close()
 
 
 def test_invalid_saved_backends_fall_back_to_config_without_crashing(tmp_path):

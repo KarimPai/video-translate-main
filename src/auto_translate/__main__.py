@@ -49,6 +49,7 @@ def _main(resources: ExitStack) -> None:
                         help="VOD stress-test override for VAD soft segment length; preserves config.toml")
     parser.add_argument("--vad-threshold", type=float, metavar="PROBABILITY",
                         help="benchmark-only VAD onset threshold override; preserves config.toml")
+    parser.add_argument("--asr-language", choices=("ja", "auto"), help="Qwen recognition language (default: forced Japanese)")
     parser.add_argument("--asr-model", type=Path, help="ASR model path")
     parser.add_argument("--asr-mmproj", type=Path, help="Qwen3-ASR audio projector path")
     parser.add_argument("--speech-server", type=Path, help="speech.cpp executable path")
@@ -190,6 +191,7 @@ def _main(resources: ExitStack) -> None:
     asr_cli_overrides = {}
     translate_cli_overrides = {}
     for option, section, field_name, override_dict in (
+        ("asr_language", cfg.asr, "language", asr_cli_overrides),
         ("asr_model", cfg.asr, "model_path", asr_cli_overrides),
         ("asr_mmproj", cfg.asr, "mmproj_path", asr_cli_overrides),
         ("speech_server", cfg.asr, "speech_server_path", asr_cli_overrides),
@@ -293,7 +295,8 @@ def _main(resources: ExitStack) -> None:
     elif cfg.models.asr_backend == "qwen3-asr":
         from .config import vad_for_qwen_game_audio
         vad_cfg = vad_for_qwen_game_audio(
-            vad_cfg, live=bool(source.live), explicit_keys=cfg.vad_explicit_keys)
+            vad_cfg, live=bool(source.live), explicit_keys=(cfg.vad_explicit_keys | (
+                {"max_utterance_s"} if args.vad_max_utterance_s is not None else set())))
     elif cfg.models.asr_backend == "haas":
         from .config import vad_for_haas_game_audio
         original_threshold = vad_cfg.threshold
@@ -405,6 +408,12 @@ def _main(resources: ExitStack) -> None:
         print(f"Error: ASR backend '{asr_backend_name}' cannot start: {exc}", file=sys.stderr)
         sys.exit(1)
     resources.callback(asr.close)
+    if asr_backend_name == "qwen3-asr":
+        from .stream_context import qwen_stream_vocabulary
+        asr.set_context("、".join(qwen_stream_vocabulary(stream_context, glossary)))
+        log.info("Qwen effective language=%s scoped vocabulary=%d cache_prompt=%s",
+                 asr.cfg.language, len(asr._vocabulary_hint.split(", ")) if asr._vocabulary_hint else 0,
+                 asr.cfg.qwen_cache_prompt)
 
     # Optional OverlaySubs-style fusion: Whisper alone supports safe, bounded
     # initial_prompt updates. Keep the regular stream metadata and glossary
@@ -432,7 +441,7 @@ def _main(resources: ExitStack) -> None:
     if asr_backend_name == "qwen3-asr" and asr.cfg.qwen_name_correction:
         from .qwen_name_correction import QwenNameCorrection
         qwen_name_correction = QwenNameCorrection(glossary, stream_context)
-        log.info("Qwen post-ASR name correction enabled (no ASR prompt injection)")
+        log.info("Qwen post-ASR name correction enabled")
     budget.refresh()
     record_event("asr_loaded", backend=asr_backend_name, gpu=budget.snapshot())
     log.info("ASR %s ready in %.1fs (effective timeout %.1fs); measured GPU free=%s GB",

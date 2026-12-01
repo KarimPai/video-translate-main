@@ -29,8 +29,9 @@ retry at 512 tokens or launch a second split/fallback sequence.
 
 The same allowance covers short-empty, optional mechanical-rejection and
 context-echo recovery. Short empty retry requires non-probe VAD confidence
->=0.65, 0.8–3 seconds of audio, finite nontrivial signal energy and a remaining
-deadline; it changes padding and disables contextual hints. These acoustic
+>=0.65 for 0.8–3 seconds of audio, or >=0.85 for 0.25–0.8 seconds,
+finite nontrivial signal energy and a remaining deadline; it changes padding
+and disables contextual hints. These acoustic
 conditions are screening signals, not proof of dialogue. Existing mixed-language
 window recovery is separate and remains bounded by the pipeline's deadline.
 Transport recovery still has its own reduced retry/restart path; it is not
@@ -42,9 +43,9 @@ evidence. The new token budget and retry policy have not been measured on the
 holoGTA recording. Set qwen_reliable_decode=false to restore the old policy.
 
 The Qwen VOD default soft/hard caps are 12/14 seconds when the corresponding
-VAD settings have not been explicitly supplied. Live caps and explicit VAD
-settings remain unchanged. Existing explicit 14/16 second settings continue
-to win. Base Haas retains its existing 0.28 fallback threshold behavior when
+VAD settings have not been explicitly supplied. The Qwen-specific live cap and VAD threshold now use backend
+profile settings (10 seconds and 0.28 by default). Existing explicit VOD
+14/16 second settings continue to win. Base Haas retains its existing 0.28 fallback threshold behavior when
 the global threshold is not explicit. Haas Dialogue remains a separate backend.
 
 ## Haas stream vocabulary

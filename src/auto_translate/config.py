@@ -294,6 +294,16 @@ class AsrConfig:
     # Qwen only: conservative post-ASR correction and CUDA attention control.
     qwen_name_correction: bool = True
     qwen_flash_attention: bool = True
+    # Conservative recovery for token-limit failures; legacy mode remains available.
+    qwen_reliable_decode: bool = True
+    qwen_token_min: int = 96
+    qwen_token_max: int = 256
+    qwen_tokens_per_second: float = 20.0
+    qwen_recovery_attempts: int = 1
+    qwen_recover_empty_short: bool = True
+    # Opt-in only: verify installed server support before setting these.
+    qwen_repeat_penalty: float | None = None
+    qwen_dry_multiplier: float | None = None
     # Qwen3-ASR only: "auto" lets the model detect the spoken language; "ja"
     # prefills Japanese so English game audio can no longer flip a cue to
     # another language (other backends ignore it).
@@ -338,6 +348,20 @@ class AsrConfig:
             raise ValueError("asr.recover_rejected_speech must be a boolean")
         if type(self.qwen_name_correction) is not bool or type(self.qwen_flash_attention) is not bool:
             raise ValueError("Qwen name correction and Flash Attention switches must be boolean")
+        if type(self.qwen_reliable_decode) is not bool or type(self.qwen_recover_empty_short) is not bool:
+            raise ValueError("Qwen recovery switches must be boolean")
+        if (type(self.qwen_token_min) is not int or type(self.qwen_token_max) is not int
+                or not 32 <= self.qwen_token_min <= self.qwen_token_max <= 512):
+            raise ValueError("Qwen token bounds must be integers in 32..512")
+        if (type(self.qwen_tokens_per_second) not in (int, float)
+                or not 1 <= self.qwen_tokens_per_second <= 64):
+            raise ValueError("Qwen tokens per second must be in 1..64")
+        if type(self.qwen_recovery_attempts) is not int or self.qwen_recovery_attempts not in (0, 1):
+            raise ValueError("Qwen recovery attempts must be 0 or 1")
+        for name, low, high in (("qwen_repeat_penalty", 1, 2), ("qwen_dry_multiplier", 0, 2)):
+            value = getattr(self, name)
+            if value is not None and (type(value) not in (int, float) or not low <= value <= high):
+                raise ValueError(f"asr.{name} must be in {low}..{high} or unset")
         if self.language not in ("auto", "ja"):
             raise ValueError("asr.language must be 'auto' or 'ja'")
         if type(self.context_size) is not int or not 1024 <= self.context_size <= 32768:

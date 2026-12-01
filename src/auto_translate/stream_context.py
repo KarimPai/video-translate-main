@@ -43,6 +43,22 @@ class StreamContext:
         return "\n".join(part for part in (self.title, self.channel, self.host, *self.cast) if part)
 
 
+def qwen_stream_vocabulary(context: StreamContext, glossary: Glossary) -> list[str]:
+    """Host/cast first; only known names and active topic vocabulary."""
+    from .glossary import AMBIGUOUS, kana_key
+    selected = []
+    for term in (context.host, *context.cast,
+                 *glossary.recognition_names(context.recognition_text()),
+                 *glossary.vocabulary):
+        if (term and term not in selected and kana_key(term) not in AMBIGUOUS
+                and term != "船長" and len(term) <= 32
+                and len(", ".join([*selected, term])) <= 220):
+            selected.append(term)
+        if len(selected) >= 12:
+            break
+    return selected
+
+
 def scoped_haas_keywords(context: StreamContext, pairs: list[str],
                          limit: int = 6) -> list[str]:
     """Select verified pairs only; never infer Japanese readings from metadata."""

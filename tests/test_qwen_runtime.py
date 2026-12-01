@@ -981,3 +981,42 @@ def test_http_wall_deadline_cuts_off_trickling_reply():
             client.close()
             httpd.shutdown()
             thread.join(timeout=1)
+
+
+def test_forced_japanese_request_with_scoped_vocabulary_and_cache_disabled(backend):
+    backend.cfg.language = "ja"
+    backend.set_context("白上フブキ、宝鐘マリン")
+    backend.server.client.post.return_value = completion("フブキさん。")
+    assert backend.transcribe(PCM) == "フブキさん。"
+    payload = backend.server.client.post.call_args.kwargs["json"]
+    assert [m["role"] for m in payload["messages"]] == ["system", "user", "assistant"]
+    assert payload["messages"][-1]["content"] == "language Japanese<asr_text>"
+    assert payload["cache_prompt"] is False
+
+
+def test_hint_list_echo_requires_unhinted_recovery(backend):
+    backend.cfg.language = "ja"
+    backend.set_context("白上フブキ、宝鐘マリン、兎田ぺこら")
+    backend.server.client.post.side_effect = [
+        completion("白上フブキ、宝鐘マリン、兎田ぺこら。"),
+        completion("病院に行こう。"),
+    ]
+    audio = np.full(5 * len(PCM), .1, dtype=np.float32)
+    assert backend.transcribe(audio) == ""
+    assert backend.last_rejection == "context_echo"
+    assert backend.recover_context_echo(audio, timeout=3) == "病院に行こう。"
+    payload = backend.server.client.post.call_args.kwargs["json"]
+    assert [m["role"] for m in payload["messages"]] == ["user", "assistant"]
+    assert backend.server.client.post.call_count == 2
+
+
+def test_optional_hinted_disagreement_prefers_unhinted_candidate(backend):
+    backend.cfg.language = "ja"
+    backend.cfg.qwen_verify_hints = True
+    backend.set_context("白上フブキ")
+    backend.server.client.post.side_effect = [
+        completion("白上フブキさん。"), completion("フブキさん。"),
+    ]
+    assert backend.transcribe(PCM) == "フブキさん。"
+    assert backend._recovery_used
+    assert backend.server.client.post.call_count == 2

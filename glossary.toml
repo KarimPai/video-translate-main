@@ -311,6 +311,23 @@
 "すいせい先輩" = "Suisei-senpai"
 "水星さん" = "Suisei-san"
 
+# Reviewed phonetic ASR confusions, scoped by canonical talent and existing
+# honorific/recent-speech evidence. Do not put ordinary homophones here.
+[qwen_name_confusions."兎田ぺこら"]
+"ベコラ" = "ペコラ"
+
+[qwen_name_confusions."大空スバル"]
+"ススバル" = "スバル"
+
+[qwen_name_confusions."白上フブキ"]
+"フプキ" = "フブキ"
+
+[qwen_name_confusions."ラプラス・ダークネス"]
+"ラブラス" = "ラプラス"
+
+[qwen_name_confusions."アイラニ・イオフィフティーン"]
+"イオヒ" = "イオフィ"
+
 [talent_aliases]
 # Maps nicknames to canonical talent names for context resolution
 "すいちゃん" = "星街すいせい"

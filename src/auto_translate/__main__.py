@@ -419,6 +419,8 @@ def _main(resources: ExitStack) -> None:
         log.info("Qwen effective language=%s scoped vocabulary=%d cache_prompt=%s",
                  asr.cfg.language, len(asr._vocabulary_hint.split(", ")) if asr._vocabulary_hint else 0,
                  asr.cfg.qwen_cache_prompt)
+        log.info("Qwen name-only recognition hints: %s",
+                 asr._vocabulary_hint or "(none)")
 
     # Optional OverlaySubs-style fusion: Whisper alone supports safe, bounded
     # initial_prompt updates. Keep the regular stream metadata and glossary

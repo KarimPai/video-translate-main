@@ -383,7 +383,7 @@ class Qwen3ASR:
         reason = transcript_problem(text, len(audio) / 16000)
         hint = getattr(self, "_vocabulary_hint", "")
         self.last_match_score = 0.0
-        if not probe and not reason and hint and not self._recovery_used:
+        if not probe and not reason and hint and not getattr(self, "_recovery_used", False):
             # A lone exact vocabulary term may be genuine dialogue.
             terms = {speech_key(term) for term in hint.split(", ")}
             if speech_key(text) not in terms and len(terms) > 1:
@@ -823,6 +823,7 @@ class Qwen3ASR:
             word = word.strip()
             if (word and word not in terms and len(word) <= 32
                     and re.fullmatch(r"[ぁ-ヿ一-鿿々ー・A-Za-z0-9 ]+", word)
+                    and (" " not in word or re.search(r"[ぁ-ヿ一-鿿]", word))
                     and len(", ".join([*terms, word])) <= 220):
                 terms.append(word)
             if len(terms) >= 12:

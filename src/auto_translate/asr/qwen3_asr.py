@@ -384,7 +384,10 @@ class Qwen3ASR:
         hint = getattr(self, "_vocabulary_hint", "")
         self.last_match_score = 0.0
         if not probe and not reason and hint and not self._recovery_used:
-            self.last_match_score = context_match(text, "人名:" + hint)
+            # A lone exact vocabulary term may be genuine dialogue.
+            terms = {speech_key(term) for term in hint.split(", ")}
+            if speech_key(text) not in terms and len(terms) > 1:
+                self.last_match_score = context_match(text, "人名:" + hint)
             if self.last_match_score >= 0.75:
                 reason = "context_echo"
             elif (getattr(self.cfg, "qwen_verify_hints", False)

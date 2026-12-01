@@ -143,7 +143,7 @@ style = ""
 # qwen_token_max = 1024  # Ruby-only ceiling for surface text plus furigana
 # qwen_tokens_per_second = 80.0
 # response_timeout_s = 30.0  # Ruby-specific utterance deadline
-# Ruby VOD VAD defaults; shared [vad] values explicitly configured by users win.
+# Ruby VOD VAD defaults; explicit Ruby profile settings win over shared [vad].
 # ruby_vad_threshold = 0.28
 # ruby_vad_exit_threshold = 0.16
 # ruby_vad_min_speech_ms = 120

@@ -30,6 +30,11 @@ _NUMERIC_SUFFIX = re.compile(r"^(?:年間|年|月|日|円|万円|人|個|時|分
 _TOKEN = r"[ァ-ヶー]"
 _LOOKBACK_S = 15.0
 _MAX_HISTORY = 8
+_RUBY_TITLES = re.compile(r"^(?:所長|社長|店長|隊長)")
+_RUBY_RAPTOR_CONFLICT = re.compile(r"恐竜|猛禽|鳥類|車種|フォード|戦闘機|F-22|ラプター(?:に乗|を運転|を買|を捕|を倒)")
+_RUBY_PERSON_ACTION = re.compile(r"座りな|座って|座るわけ|座らない|リツイート|話して|喋って|呼んで")
+_RUBY_NUMBER_CONTEXT = re.compile(r"番号|ID|ＩＤ|金額|値段|価格|ナンバー|車両番号|電話番号|賭け|掛け金|所持金|残高", re.IGNORECASE)
+_RUBY_NUMBER_PREFIX = re.compile(r"[0-9０-９.,．，/+−%\-一二三四五六七八九十百千万億]$")
 
 # Ambiguous surfaces require an aligned model reading and a scoped talent;
 # numbers additionally require an arrival clause or explicit honorific.
@@ -56,6 +61,9 @@ class QwenNameCorrection:
     def __init__(self, glossary: Glossary, stream: StreamContext):
         self._cast = frozenset(name for name in (stream.host, *stream.cast)
                                if name in glossary.talents)
+        self._talents = frozenset(glossary.talents)
+        self._hololive_scope = (bool(self._cast) or "hololive" in stream.title.casefold()
+                                or "hologta" in stream.title.casefold() or "ホロライブ" in stream.title)
         # Existing defaults are retained for old/in-memory glossaries. Curated
         # glossary mappings may extend them; never generate fuzzy substitutions
         # from similar readings alone.
@@ -90,6 +98,15 @@ class QwenNameCorrection:
                      for m in good_pattern.finditer(raw))}
         counts = {canonical: sum(canonical in names for _, names in self._history)
                   for _, _, canonical, _, _ in self._rules}
+        if backend == "ruby-asr":
+            # A limited metadata cast is supporting evidence, not a roster whitelist.
+            # Collect raw, uncorrected exact mentions for corroboration across windows.
+            for _, preferred, canonical in _READING_RULES.values():
+                if canonical in raw or re.search(re.escape(preferred) + _HONORIFIC, raw):
+                    exact.add(canonical)
+                counts[canonical] = sum(canonical in names for _, names in self._history)
+            text = self._ruby_names(raw, readings, exact, counts)
+            readings = ()  # Ruby-specific handling above already used the raw offsets.
         for item in reversed(readings):
             rule = _READING_RULES.get(item.surface)
             if not rule:
@@ -146,7 +163,10 @@ class QwenNameCorrection:
                             canonical_name: str = canonical) -> str:
                 honorific = bool(re.match(_HONORIFIC, source_text[match.end():]))
                 confirmed = counts[canonical_name] >= 2
-                if not ((honorific and (canonical_name in self._cast or counts[canonical_name] >= 1))
+                ruby_title = (backend == "ruby-asr" and self._hololive_scope
+                              and rule_bad == "ススバル"
+                              and bool(_RUBY_TITLES.match(source_text[match.end():])))
+                if not (ruby_title or (honorific and (canonical_name in self._cast or counts[canonical_name] >= 1))
                         or confirmed):
                     return match.group()
                 log.info("%s post-ASR name correction: %s -> %s (%s)",
@@ -155,3 +175,78 @@ class QwenNameCorrection:
             text = pattern.sub(substitute, text)
         self._history.append((end_s, frozenset(exact)))
         return text
+
+    def _ruby_names(self, raw: str, readings: tuple[Reading, ...],
+                    exact: set[str], counts: dict[str, int]) -> str:
+        """Resolve curated Ruby candidates only with independent name evidence."""
+        rules = dict(_READING_RULES)
+        rules["カナダ"] = ("かなた", "かなた", "天音かなた")
+        aligned = {(item.start, item.end, item.surface): kana_key(item.kana)
+                   for item in readings
+                   if 0 <= item.start < item.end <= len(raw)
+                   and raw[item.start:item.end] == item.surface}
+        replacements = []
+        for surface, (kana, preferred, canonical) in rules.items():
+            if canonical not in self._talents:
+                continue
+            for match in re.finditer(re.escape(surface), raw):
+                start, end = match.span()
+                left, suffix = raw[:start], raw[end:]
+                if surface.isdigit():
+                    if (_RUBY_NUMBER_PREFIX.search(left) or _NUMERIC_SUFFIX.match(suffix)
+                            or re.match(r"[0-9０-９.,．，/+−%\-]", suffix)
+                            or _RUBY_NUMBER_CONTEXT.search(raw[max(0, start-12):end+12])):
+                        continue
+                elif ((left and re.fullmatch(_TOKEN, left[-1]))
+                      or (suffix and re.match(_TOKEN, suffix))):
+                    continue
+                honorific = bool(re.match(_HONORIFIC, suffix))
+                particle_clause = bool(_NAME_PARTICLES.match(suffix)
+                                       and _NAME_PREDICATE.search(suffix[:24]))
+                boundary = (not suffix or honorific or suffix[0] in "、。，．！？!?"
+                            or bool(_NAME_PARTICLES.match(suffix)))
+                arrival = bool(_ARRIVAL.search(left[-24:]))
+                reading = aligned.get((start, end, surface))
+                reading_matches = reading == kana
+                recent = canonical in exact or counts.get(canonical, 0) >= 1
+                scoped = canonical in self._cast or recent
+                if surface == "168":
+                    # Never infer Iroha from a bare number or a GTA player ID alone.
+                    accepted = ((honorific or arrival)
+                                and (reading_matches or (recent and self._hololive_scope)))
+                elif surface == "ラプター":
+                    if _RUBY_RAPTOR_CONFLICT.search(raw):
+                        continue
+                    direct_action = bool(_RUBY_PERSON_ACTION.match(suffix))
+                    boundary = boundary or direct_action
+                    repeated_person = (raw.count(surface) >= 2
+                                       and bool(_RUBY_PERSON_ACTION.search(raw))
+                                       and (particle_clause or honorific or direct_action
+                                            or bool(_RUBY_PERSON_ACTION.search(left[-12:]))
+                                            or (suffix and suffix[0] in "、。，．！？!?")))
+                    accepted = ((honorific or particle_clause or direct_action)
+                                and (reading_matches
+                                     or (scoped and self._hololive_scope and honorific)))
+                    accepted = accepted or (self._hololive_scope and repeated_person)
+                elif surface == "ボタン":
+                    accepted = (honorific and (reading_matches and scoped
+                                or self._hololive_scope and
+                                (scoped or "ちゃん" == suffix[:3] and
+                                 bool(_RUBY_PERSON_ACTION.search(suffix[:24])))))
+                elif surface == "カナダ":
+                    accepted = ((honorific or particle_clause)
+                                and (reading_matches or recent and honorific))
+                else:
+                    accepted = ((honorific or particle_clause)
+                                and ((reading_matches and (scoped or self._hololive_scope))
+                                     or honorific and self._hololive_scope))
+                if accepted and boundary:
+                    replacements.append((start, end, preferred))
+                    log.info("ruby-asr contextual name correction: %s -> %s (%s; reading=%s)",
+                             surface, preferred, canonical, reading)
+                else:
+                    log.debug("ruby-asr name candidate unchanged: %s reading=%s scoped=%s",
+                              surface, reading, scoped)
+        for start, end, preferred in sorted(replacements, reverse=True):
+            raw = raw[:start] + preferred + raw[end:]
+        return raw

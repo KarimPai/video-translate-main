@@ -579,6 +579,7 @@ def vad_for_ruby_game_audio(
     profile: dict,
     explicit_keys: set[str] | frozenset[str],
     profile_keys: set[str] | frozenset[str],
+    cli_keys: set[str] | frozenset[str] = frozenset(),
 ) -> VadConfig:
     """Apply Ruby's independent VAD defaults without changing other profiles."""
     if live:
@@ -600,20 +601,34 @@ def vad_for_ruby_game_audio(
     }
     updates = {}
     for field_name, (profile_field, default) in defaults.items():
-        if field_name in explicit_keys:
+        if field_name in cli_keys:
             continue
         if profile_field in profile_keys:
             updates[field_name] = profile[profile_field]
-        else:
+        elif field_name not in explicit_keys or (
+            field_name == "min_silence_ms" and cfg.min_silence_ms == VadConfig().min_silence_ms
+        ):
             updates[field_name] = default
 
-    if common_soft not in explicit_keys:
+    # Legacy shared defaults are not intentional Ruby tuning. Preserve custom
+    # shared values unless a more specific Ruby profile overrides them.
+    legacy = VadConfig()
+    legacy_soft = getattr(legacy, common_soft)
+    legacy_extension = getattr(legacy, common_hard)
+    if "max_utterance_s" not in cli_keys and (
+        soft_field in profile_keys or common_soft not in explicit_keys
+        or cfg.max_utterance_s == legacy_soft
+    ):
         updates["max_utterance_s"] = profile.get(soft_field, soft_default)
-    if common_hard not in explicit_keys:
+    if "max_utterance_s" not in cli_keys and (
+        hard_field in profile_keys or soft_field in profile_keys
+        or common_hard not in explicit_keys
+        or cfg.max_split_extension_s == legacy_extension
+    ):
         soft_cap = updates.get("max_utterance_s", cfg.max_utterance_s)
         hard_cap = profile.get(hard_field, hard_default)
         updates["max_split_extension_s"] = max(0.0, hard_cap - soft_cap)
-    if "fallback_s" not in explicit_keys:
+    if "ruby_vad_negative_probe" in profile_keys or "fallback_s" not in explicit_keys:
         negative_probe = (profile.get("ruby_vad_negative_probe", False)
                           if "ruby_vad_negative_probe" in profile_keys else False)
         updates["fallback_s"] = cfg.fallback_s if negative_probe else 0.0

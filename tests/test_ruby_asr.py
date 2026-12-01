@@ -687,3 +687,63 @@ def test_iroha_alias_is_scoped_to_name_correction_and_translation():
     ) == "いろはさん"
     assert glossary.nicknames["いろは"] == "Iroha"
     assert glossary.talent_aliases["いろは"] == "風真いろは"
+
+def test_ruby_vad_specific_profile_overrides_shared_and_legacy_defaults():
+    profile = get_backend_config(Config(), "asr", "ruby-asr")
+    profile.update(ruby_vad_soft_cap_s=7.0, ruby_vad_hard_cap_s=9.0,
+                   ruby_vad_min_silence_ms=320)
+    effective = vad_for_ruby_game_audio(
+        VadConfig(threshold=0.24), live=False, profile=profile,
+        explicit_keys={"threshold", "max_utterance_s", "max_split_extension_s", "min_silence_ms"},
+        profile_keys={"ruby_vad_soft_cap_s", "ruby_vad_hard_cap_s", "ruby_vad_min_silence_ms"},
+    )
+    assert effective.threshold == 0.24
+    assert (effective.max_utterance_s, effective.max_split_extension_s) == (7, 2)
+    assert effective.min_silence_ms == 320
+    cli = vad_for_ruby_game_audio(
+        VadConfig(threshold=0.24), live=False, profile=profile,
+        explicit_keys={"max_utterance_s"}, profile_keys={"ruby_vad_soft_cap_s"},
+        cli_keys={"max_utterance_s"},
+    )
+    assert cli.max_utterance_s == 14
+    legacy = vad_for_ruby_game_audio(
+        VadConfig(threshold=0.24), live=False,
+        profile=get_backend_config(Config(), "asr", "ruby-asr"),
+        explicit_keys={"threshold", "max_utterance_s", "max_split_extension_s", "min_silence_ms"},
+        profile_keys=set(),
+    )
+    assert (legacy.max_utterance_s, legacy.max_split_extension_s, legacy.min_silence_ms) == (8, 2, 350)
+
+
+def test_ruby_outside_metadata_cast_and_ambiguous_numbers():
+    glossary = Glossary.load(Path("glossary.toml"))
+    correct = QwenNameCorrection(glossary, StreamContext(host="白上フブキ"))
+
+    def apply(text, position, readings=()):
+        return correct.apply(text, position, vad_confidence=0.9,
+                             readings=readings, backend="ruby-asr")
+
+    assert apply("ラプターもそんな座るわけない。ラプター座って。", 1) == (
+        "ラプラスもそんな座るわけない。ラプラス座って。"
+    )
+    assert apply("ラプターを運転する。", 2) == "ラプターを運転する。"
+    assert apply("ススバル所長に連絡する。", 3) == "スバル所長に連絡する。"
+    assert apply("ボタンちゃんがリツイートしてるよ。", 4) == "ぼたんちゃんがリツイートしてるよ。"
+    assert apply("ボタンを押す。", 5) == "ボタンを押す。"
+    assert apply("カナダに行く。", 6) == "カナダに行く。"
+    assert apply("168円です。", 7) == "168円です。"
+    source = "あ、今ちょうど来た168。"
+    start = source.index("168")
+    assert apply(source, 8, (Reading(start, start + 3, "168", "いろは"),)) == "あ、今ちょうど来たいろは。"
+    assert apply("車両番号168。", 9) == "車両番号168。"
+    assert apply("今ちょうど来た168。", 10) == "今ちょうど来た168。"
+
+
+def test_blackjack_translation_terms_are_scene_scoped():
+    glossary = Glossary.load(Path("glossary.toml"))
+    assert dict(glossary.find("バースト。", context="カジノでカードを引く"))["バースト"] == "bust (exceed 21)"
+    assert dict(glossary.find("バースト。"))["バースト"] == "burst damage"
+    assert dict(glossary.find("スタンドする。", context="ブラックジャック"))["スタンド"] == "stand (stop drawing cards)"
+    assert "スタンド" not in dict(glossary.find("スタンドする。"))
+    assert dict(glossary.find("ヒットヒット。", context="ギャンブルでカードを引く"))["ヒット"] == "hit (draw another card)"
+    assert dict(glossary.find("バースト。敵を攻撃する。", context="ブラックジャック"))["バースト"] == "burst damage"

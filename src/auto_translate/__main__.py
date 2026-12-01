@@ -297,14 +297,15 @@ def _main(resources: ExitStack) -> None:
         ruby_vad_profile = get_backend_config(cfg, "asr", "ruby-asr",
                                               explicit_overrides=asr_cli_overrides)
         explicit_vad = set(cfg.vad_explicit_keys)
+        cli_vad = set()
         if args.vad_max_utterance_s is not None:
-            explicit_vad.add("max_utterance_s")
+            cli_vad.add("max_utterance_s")
         if args.vad_threshold is not None:
-            explicit_vad.add("threshold")
+            cli_vad.add("threshold")
         vad_cfg = vad_for_ruby_game_audio(
             vad_cfg, live=bool(source.live), profile=ruby_vad_profile,
             explicit_keys=explicit_vad,
-            profile_keys=set(cfg.asr_profiles.get("ruby-asr", {})),
+            profile_keys=set(cfg.asr_profiles.get("ruby-asr", {})), cli_keys=cli_vad,
         )
     elif cfg.models.asr_backend == "qwen3-asr":
         from .config import get_backend_config, vad_for_qwen_game_audio

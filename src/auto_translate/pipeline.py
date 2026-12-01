@@ -663,7 +663,7 @@ def run_asr(
                 text = asr.transcribe(utt.audio, utt.probe, **request)
                 if cancelled(utt.generation):
                     break
-                if ((isinstance(asr, HaasASR) and asr.cfg.haas_dialogue_recovery)
+                if ((isinstance(asr, HaasASR) and getattr(asr.cfg, "haas_dialogue_recovery", False))
                         or (isinstance(asr, Qwen3ASR)
                             and getattr(asr, "_reliable_decode", False))):
                     text = asr.recover_dialogue(

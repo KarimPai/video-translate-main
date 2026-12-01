@@ -290,6 +290,10 @@ def _main(resources: ExitStack) -> None:
             vad_cfg.max_utterance_s, vad_cfg.dynamic_threshold,
             "on" if vad_cfg.fallback_s > 0 else "off",
         )
+    elif cfg.models.asr_backend == "qwen3-asr":
+        from .config import vad_for_qwen_game_audio
+        vad_cfg = vad_for_qwen_game_audio(
+            vad_cfg, live=bool(source.live), explicit_keys=cfg.vad_explicit_keys)
     elif cfg.models.asr_backend == "haas":
         from .config import vad_for_haas_game_audio
         original_threshold = vad_cfg.threshold
@@ -307,6 +311,11 @@ def _main(resources: ExitStack) -> None:
         # but do not generate speculative VAD-negative probes for Whisper.
         vad_cfg.fallback_s = 0.0
         log.info("Whisper anti-hallucination: VAD-negative probing disabled")
+    log.info("Effective VAD: ASR=%s threshold=%.3f exit=%.3f soft_cap=%.1fs hard_cap=%.1fs "
+             "dynamic=%s negative_probe=%s explicit=%s",
+             cfg.models.asr_backend, vad_cfg.threshold, vad_cfg.neg_threshold,
+             vad_cfg.max_utterance_s, vad_cfg.max_utterance_s + vad_cfg.max_split_extension_s,
+             vad_cfg.dynamic_threshold, vad_cfg.fallback_s > 0, sorted(cfg.vad_explicit_keys))
     registry = get_default_registry()
     try:
         # Pass the complete VadConfig so all user-configured settings are
@@ -357,6 +366,12 @@ def _main(resources: ExitStack) -> None:
         asr_profile.update(resolve_selected_model_paths("asr", asr_backend_name, configured))
     elif "model_path" not in asr_cli_overrides:
         asr_profile = resolve_selected_model_paths("asr", asr_backend_name, asr_profile)
+    if asr_backend_name in {"haas", "haas-dialogue"}:
+        from .stream_context import scoped_haas_keywords
+        scoped = scoped_haas_keywords(stream_context, asr_profile.get("haas_context_keywords", []))
+        manual = asr_profile.get("haas_keywords", [])
+        asr_profile["haas_keywords"] = list(dict.fromkeys([*manual, *scoped]))
+        log.info("Haas keyword selection: manual=%d stream=%d", len(manual), len(scoped))
     # Derive timeout from the already-merged profile (backend-specific values
     # take precedence over common config). For live mode, use the shorter
     # live_response_timeout_s; for VOD, use response_timeout_s.

@@ -40,10 +40,28 @@ def test_qwen_vad_profile_changes_only_selected_session():
         AsrConfig(qwen_live_max_utterance_s=13)
 
 
-def test_scope_names_host_first_and_never_include_entire_title():
-    glossary = Glossary({}, vocabulary=("救急隊", "無線", "みこ"))
-    stream = StreamContext(title="これは長い配信タイトルです", host="白上フブキ", cast=("宝鐘マリン",))
-    assert qwen_stream_vocabulary(stream, glossary) == ["白上フブキ", "宝鐘マリン", "救急隊", "無線"]
+def test_scope_names_host_first_and_exclude_topic_words_and_full_title():
+    glossary = Glossary(
+        {"白上フブキ": "Shirakami Fubuki", "宝鐘マリン": "Houshou Marine",
+         "兎田ぺこら": "Usada Pekora", "無線": "Radio", "救急隊": "EMS"},
+        talents={"白上フブキ": {}, "宝鐘マリン": {}, "兎田ぺこら": {}},
+        talent_aliases={"船長": "宝鐘マリン", "ぺこら": "兎田ぺこら",
+                        "ぺこちゃん": "兎田ぺこら"},
+        vocabulary=("救急隊", "無線", "みこ"))
+    stream = StreamContext(title="これは長い配信タイトルです",
+                           host="白上フブキ", cast=("宝鐘マリン", "兎田ぺこら", "無線"))
+    assert qwen_stream_vocabulary(stream, glossary) == [
+        "白上フブキ", "宝鐘マリン", "兎田ぺこら", "ぺこら"]
+    assert qwen_stream_vocabulary(StreamContext(title="救急隊 無線"), glossary) == []
+
+
+def test_qwen_name_scope_is_bounded_and_deduplicated():
+    names = [f"人物{i}" for i in range(12)]
+    glossary = Glossary({name: name for name in names},
+                        talents={name: {} for name in names},
+                        vocabulary=("銀行強盗",))
+    stream = StreamContext(host=names[0], cast=tuple(names))
+    assert qwen_stream_vocabulary(stream, glossary) == names[:8]
 
 
 def test_set_context_bounds_and_language_isolation():

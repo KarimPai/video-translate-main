@@ -112,9 +112,14 @@ style = ""
 # With no explicit mmproj_path, the standard decoder prefers the sibling BF16
 # projector if present, otherwise its Q8_0 projector. Other checkpoints need their exact matching projector.
 # [asr.qwen3-asr]
-# qwen_name_correction = true  # Scoped post-ASR fixes; no prompt injection
-# qwen_flash_attention = true  # CUDA only; false if the runtime has compatibility issues
-# language = "ja"  # Default; set "auto" for spoken-language detection.
+# qwen_name_correction = true  # Evidence-gated glossary fixes
+# qwen_flash_attention = true  # CUDA only; false to compare reproducibility
+# language = "ja"  # Qwen default, independent of shared [asr]. Set "auto" here to opt out.
+# qwen_context_bias = true  # Bounded host/cast/topic vocabulary in forced JA
+# qwen_cache_prompt = false  # Independent requests; not a guarantee of determinism
+# qwen_verify_hints = false  # Optional second unhinted decode on name matches
+# qwen_live_max_utterance_s = 10.0  # Qwen-specific live soft cap
+# qwen_vad_threshold = 0.28  # Qwen-specific onset; CLI VOD override still wins
 # model_path = "models/qwen3-asr/Qwen3-ASR-1.7B-Q8_0.gguf"
 # mmproj_path = "models/qwen3-asr/mmproj-Qwen3-ASR-1.7B-BF16.gguf"  # Optional pin; Q8_0 also supported.
 # server_path = ".runtime/llama-b12719-cuda12/llama-server.exe"

@@ -42,9 +42,14 @@ class QwenNameCorrection:
     def __init__(self, glossary: Glossary, stream: StreamContext):
         self._cast = frozenset(name for name in (stream.host, *stream.cast)
                                if name in glossary.talents)
+        # Existing defaults are retained for old/in-memory glossaries. Curated
+        # glossary mappings may extend them; never generate fuzzy substitutions
+        # from similar readings alone.
+        mappings = {bad: (good, canonical) for bad, good, canonical in
+                    (*_RULES, *getattr(glossary, "qwen_name_confusions", ()))
+                    if canonical in glossary.talents}
         self._rules = tuple((bad, good, canonical, _pattern(bad), _pattern(good))
-                            for bad, good, canonical in _RULES
-                            if canonical in glossary.talents)
+                            for bad, (good, canonical) in mappings.items())
         self._history: deque[tuple[float, frozenset[str]]] = deque(maxlen=_MAX_HISTORY)
 
     def reset(self) -> None:

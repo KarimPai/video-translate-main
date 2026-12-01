@@ -299,7 +299,9 @@ def _main(resources: ExitStack) -> None:
         vad_cfg = vad_for_qwen_game_audio(
             vad_cfg, live=bool(source.live), explicit_keys=(cfg.vad_explicit_keys | (
                 {"max_utterance_s"} if args.vad_max_utterance_s is not None else set())),
-            live_cap_s=qwen_vad_profile["qwen_live_max_utterance_s"])
+            live_cap_s=qwen_vad_profile["qwen_live_max_utterance_s"],
+            threshold=(args.vad_threshold if args.vad_threshold is not None
+                       else qwen_vad_profile["qwen_vad_threshold"]))
     elif cfg.models.asr_backend == "haas":
         from .config import vad_for_haas_game_audio
         original_threshold = vad_cfg.threshold

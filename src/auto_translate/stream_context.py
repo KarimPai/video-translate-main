@@ -44,18 +44,42 @@ class StreamContext:
 
 
 def qwen_stream_vocabulary(context: StreamContext, glossary: Glossary) -> list[str]:
-    """Host/cast first; only known names and active topic vocabulary."""
+    """Names-only Qwen bias, separate from the translation/topic glossary.
+
+    Prefer the profiled host and cast, with at most one safe alias per talent.
+    Do not infer names from English capitalization or inject ordinary topic
+    words, uncertain homophones, or full metadata.
+    """
     from .glossary import AMBIGUOUS, kana_key
-    selected = []
-    for term in (context.host, *context.cast,
-                 *glossary.recognition_names(context.recognition_text()),
-                 *glossary.vocabulary):
-        if (term and term not in selected and kana_key(term) not in AMBIGUOUS
+    import re
+
+    identities = list(dict.fromkeys(
+        name for name in (context.host, *context.cast) if name in glossary.talents
+    ))
+    selected: list[str] = []
+    seen: set[str] = set()
+
+    def add(term: str) -> None:
+        key = kana_key(term)
+        if (len(selected) < 8 and term and key not in seen and key not in AMBIGUOUS
                 and term != "船長" and len(term) <= 32
                 and len(", ".join([*selected, term])) <= 220):
             selected.append(term)
-        if len(selected) >= 12:
-            break
+            seen.add(key)
+
+    # Reserve room for canonical identities before optional aliases.
+    for name in identities:
+        add(name)
+    for name in identities:
+        for alias, identity in glossary.talent_aliases.items():
+            if (identity != name or kana_key(alias) in AMBIGUOUS
+                    or alias == "船長" or len(alias) < 3
+                    or re.search(r"(?:ちゃん|さん|様|さま|先輩|せんぱい|くん|君)$", alias)):
+                continue
+            before = len(selected)
+            add(alias)
+            if len(selected) > before:
+                break
     return selected
 
 

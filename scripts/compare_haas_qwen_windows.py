@@ -281,7 +281,8 @@ def run_model(model: object, name: str, windows: dict[str, tuple[float, np.ndarr
               qwen_quality_recovery: bool = False,
               qwen_vocabulary: str | None = None,
               qwen_trunc_overlap_s: float | None = None,
-              qwen_crosstalk_focus: bool = False) -> list[dict]:
+              qwen_crosstalk_focus: bool = False,
+              qwen_reliability: bool = False) -> list[dict]:
     rows: list[dict] = []
     for label, (start_s, audio) in windows.items():
         length = len(audio)
@@ -295,7 +296,19 @@ def run_model(model: object, name: str, windows: dict[str, tuple[float, np.ndarr
                 or qwen_trunc_overlap_s is not None
                 or qwen_crosstalk_focus
             )
-        if qwen_vocabulary is not None and name == "qwen3-asr":
+        if qwen_reliability and name == "qwen3-asr":
+            previous = getattr(model, "_reliable_decode", False)
+            try:
+                for enabled, variant in (
+                    (False, "full"), (True, "reliable"),
+                    (True, "reliable_repeat"), (False, "reliability_control_repeat"),
+                ):
+                    model._reliable_decode = enabled
+                    rows.append(run_case(model, name, label, start_s, audio,
+                                         variant=variant, part=0, left=0, right=length))
+            finally:
+                model._reliable_decode = previous
+        elif qwen_vocabulary is not None and name == "qwen3-asr":
             # ABA rather than just AB: normal Qwen can differ between two
             # unprompted runs, even at temperature 0. Only a stable A/A
             # control permits a stronger attribution to vocabulary hints.
@@ -435,6 +448,20 @@ def english_report(rows: list[dict], media_name: str) -> str:
             f"{sum(r['ja_chars'] for r in qs) if qs else '-'} | "
             f"{'; '.join(flags) if flags else '-'} |"
         )
+    reliability = [r for r in rows if r["variant"] == "reliable"]
+    if reliability:
+        lines.extend(["", "## Qwen reliability A/B/B/A (agreement, not accuracy)", "",
+                      "| Window | Legacy repeat agreement | Reliability repeat agreement | Legacy rejection | Reliability rejection |",
+                      "|---|---:|---:|---|---|"])
+        for row in reliability:
+            variants = {r["variant"]: r for r in rows if r["window"] == row["window"]
+                        and r["model"] == "qwen3-asr"}
+            a = variants["full"]
+            a2 = variants["reliability_control_repeat"]
+            b2 = variants["reliable_repeat"]
+            lines.append(f"| {row['window']} | {similarity(a['text'], a2['text'])} | "
+                         f"{similarity(row['text'], b2['text'])} | "
+                         f"{a['rejection'] or '-'} | {row['rejection'] or '-'} |")
     qwen_trials = [row for row in rows if row["model"] == "qwen3-asr"
                    and row["variant"] == "split_first"]
     if qwen_trials:
@@ -682,6 +709,8 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Experimental <=N second pause-guided splits, in addition to full controls")
     parser.add_argument("--qwen-split-first", action="store_true",
                         help="A/B test conditional split-first after Qwen 256-token truncation")
+    parser.add_argument("--qwen-reliability", action="store_true",
+                        help="A/B/B/A legacy vs bounded token/partial recovery, same PCM")
     parser.add_argument("--dry-run", action="store_true", help="Show planned work; load no models")
     return parser.parse_args(argv)
 
@@ -696,11 +725,14 @@ def main(argv: list[str] | None = None) -> int:
     requested_arms = sum(bool(v) for v in (
         args.qwen_short_target_s, args.qwen_split_first, args.qwen_recover_rejected,
         args.qwen_vocabulary, args.qwen_trunc_overlap_s,
-        args.qwen_crosstalk_focus,
+        args.qwen_crosstalk_focus, args.qwen_reliability,
     ))
     if requested_arms > 1:
         print("Run Qwen experimental modes separately",
               file=sys.stderr)
+        return 2
+    if args.qwen_reliability and "qwen3-asr" not in args.model:
+        print("--qwen-reliability requires --model qwen3-asr", file=sys.stderr)
         return 2
     if args.qwen_crosstalk_focus:
         if args.model != ["qwen3-asr"]:
@@ -740,6 +772,8 @@ def main(argv: list[str] | None = None) -> int:
     print("For each window: one full decode, two overlapping half decodes.")
     if args.qwen_short_target_s:
         print(f"Experimental Qwen pause-guided segments: <= {args.qwen_short_target_s}s")
+    if args.qwen_reliability:
+        print("A/B/B/A: legacy decode, reliable decode twice, legacy repeat")
     if args.qwen_recover_rejected:
         print("A/B: normal Qwen versus opt-in recovery of rejected hypotheses")
     if args.qwen_crosstalk_focus:
@@ -780,6 +814,9 @@ def main(argv: list[str] | None = None) -> int:
                         model_path=str(qwen_model), mmproj_path=str(qwen_mmproj),
                         language="auto",
                     )
+                    # Historical experiments require the historical decode policy.
+                    if requested_arms and not args.qwen_reliability:
+                        backend_config["qwen_reliable_decode"] = False
                 model = get_default_registry().create_asr(model_name, backend_config)
                 rows.extend(run_model(
                     model, model_name, data, qwen_split_first=args.qwen_split_first,
@@ -789,6 +826,7 @@ def main(argv: list[str] | None = None) -> int:
                                      if args.qwen_vocabulary else None),
                     qwen_trunc_overlap_s=args.qwen_trunc_overlap_s,
                     qwen_crosstalk_focus=args.qwen_crosstalk_focus,
+                    qwen_reliability=args.qwen_reliability,
                 ))
             finally:
                 if model is not None:

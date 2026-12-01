@@ -42,14 +42,15 @@ def completion(text="はい。", *, finish="stop", tokens=None):
 
 
 @pytest.fixture
-def backend(monkeypatch):
+def backend(monkeypatch, request):
     server = Mock(base_url="http://localhost")
     server.client.post.return_value = completion()
     monkeypatch.setattr(qwen, "require_gguf", lambda path, label: Path(path))
     monkeypatch.setattr(qwen, "resolve_executable", Path)
     monkeypatch.setattr(qwen, "detect_device", lambda *args: "CUDA0")
     monkeypatch.setattr(qwen, "LlamaServer", lambda **kwargs: server)
-    asr = qwen.Qwen3ASR(AsrConfig(language="auto", model_path="q.gguf", mmproj_path="mq.gguf"))
+    asr = qwen.Qwen3ASR(AsrConfig(language="auto", model_path="q.gguf", mmproj_path="mq.gguf",
+                                    qwen_reliable_decode=getattr(request, "param", True)))
     server.reset_mock()
     yield asr
     asr.close()
@@ -211,6 +212,7 @@ def test_seek_or_shutdown_wakes_timeout_backoff(backend, shutdown):
     backend.server.reset_for_restart.assert_not_called()
 
 
+@pytest.mark.parametrize("backend", [False, True], indirect=True, ids=["legacy", "reliable"])
 def test_seek_during_first_recovery_window_never_sends_second(backend):
     ingest = start_ingest(backend)
     entered, release = threading.Event(), threading.Event()
@@ -218,7 +220,7 @@ def test_seek_during_first_recovery_window_never_sends_second(backend):
 
     def post(*args, **kwargs):
         if backend.server.client.post.call_count == 1:
-            return completion(finish="length")
+            return completion("これは途中", finish="length")
         entered.set()
         assert release.wait(2)
         return completion()
@@ -294,11 +296,14 @@ def test_malformed_or_ambiguous_reply_rejects_one_cue(backend, bad_response):
     backend.server.reset_for_restart.assert_not_called()
 
 
+@pytest.mark.parametrize("backend", [False, True], indirect=True, ids=["legacy", "reliable"])
 def test_missing_finish_at_token_cap_triggers_bounded_retry(backend):
-    backend.server.client.post.side_effect = [completion(finish=None, tokens=256), completion()]
+    initial = backend._token_budget(PCM) if backend._reliable_decode else 256
+    retry = min(512, max(128, initial * 2)) if backend._reliable_decode else 512
+    backend.server.client.post.side_effect = [completion("これは途中", finish=None, tokens=initial), completion()]
     assert backend.transcribe(PCM) == "はい。"
     assert [call.kwargs["json"]["max_tokens"]
-            for call in backend.server.client.post.call_args_list] == [256, 512]
+            for call in backend.server.client.post.call_args_list] == [initial, retry]
     backend.server.reset_for_restart.assert_not_called()
 
 
@@ -311,12 +316,14 @@ def test_invalid_http_encoding_rejects_only_one_cue(backend):
     backend.server.reset_for_restart.assert_not_called()
 
 
+@pytest.mark.parametrize("backend", [False, True], indirect=True, ids=["legacy", "reliable"])
 def test_second_token_limit_after_restart_skips_only_the_utterance(backend, monkeypatch):
     monkeypatch.setattr(backend, "_wait_retry", Mock())
+    transport_attempts = 2 if backend._reliable_decode else 4
     backend.server.client.post.side_effect = [
-        *[httpx.ConnectError("old child unavailable") for _ in range(4)],
+        *[httpx.ConnectError("old child unavailable") for _ in range(transport_attempts)],
         completion(),  # restart warmup
-        completion(finish="length"), completion(finish="length"),
+        completion("これは途中", finish="length"), completion("これは途中", finish="length"),
         completion(),
     ]
     assert backend.transcribe(PCM) == ""
@@ -324,7 +331,7 @@ def test_second_token_limit_after_restart_skips_only_the_utterance(backend, monk
     assert backend.transcribe(PCM) == "はい。"
     backend.server.reset_for_restart.assert_called_once()
     backend.server.start.assert_called_once()
-    assert backend.server.client.post.call_count == 8
+    assert backend.server.client.post.call_count == transport_attempts + 4
 
 
 def test_repeated_transport_failure_is_bounded_per_utterance(backend, monkeypatch):
@@ -506,6 +513,7 @@ def test_invalid_response_resets_transport_failure_counter(backend, monkeypatch)
     assert backend._transport_failures == 1
 
 
+@pytest.mark.parametrize("backend", [False, True], indirect=True, ids=["legacy", "reliable"])
 def test_token_limit_resets_transport_failure_counter(backend, monkeypatch):
     """A token limit rejection between transport errors should reset the counter."""
     monkeypatch.setattr(backend, "_wait_retry", Mock())
@@ -519,7 +527,7 @@ def test_token_limit_resets_transport_failure_counter(backend, monkeypatch):
     assert backend._transport_failures == 1
 
     # Token limit should reset counter
-    backend.server.client.post.side_effect = lambda *a, **kw: completion(finish="length")
+    backend.server.client.post.side_effect = lambda *a, **kw: completion("これは途中", finish="length")
     assert backend.transcribe(PCM) == ""
     assert backend._transport_failures == 0
     assert backend.last_rejection == "token_limit"
@@ -640,6 +648,7 @@ def test_expired_startup_deadline_still_reaps_owned_child(owned_server):
     assert server.process is None
 
 
+@pytest.mark.parametrize("backend", [False, True], indirect=True, ids=["legacy", "reliable"])
 def test_close_during_reset_never_calls_start(backend, monkeypatch):
     monkeypatch.setattr(backend, "_wait_retry", Mock())
     backend.server.client.post.side_effect = httpx.ConnectError("child unavailable")
@@ -659,7 +668,17 @@ def test_close_during_reset_never_calls_start(backend, monkeypatch):
             release.set()
         assert result.result(timeout=1) == ""
     backend.server.start.assert_not_called()
-    assert backend.server.client.post.call_count == 4
+    assert backend.server.client.post.call_count == (2 if backend._reliable_decode else 4)
+
+
+def test_reliable_token_limit_preserves_complete_prefix_without_retry(backend):
+    assert backend._reliable_decode
+    backend.server.client.post.return_value = completion("はい。次の途中", finish="length")
+    assert backend.transcribe(PCM) == "はい。"
+    assert backend.last_rejection is None
+    assert backend.last_detected_language == "ja"
+    backend.server.client.post.assert_called_once()
+    backend.server.reset_for_restart.assert_not_called()
 
 
 class FakeProcess:

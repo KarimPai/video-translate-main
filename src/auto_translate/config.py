@@ -300,6 +300,7 @@ class AsrConfig:
     qwen_cache_prompt: bool = False
     # Independent live segmentation default for Japanese Qwen playback.
     qwen_live_max_utterance_s: float = 10.0
+    qwen_vad_threshold: float = 0.28
     # Optional independent acoustic check of name-biased or forced-JA output.
     qwen_verify_hints: bool = False
     # Conservative recovery for token-limit failures; legacy mode remains available.
@@ -365,6 +366,9 @@ class AsrConfig:
         if (type(self.qwen_live_max_utterance_s) not in (int, float)
                 or not 3 <= self.qwen_live_max_utterance_s <= 12):
             raise ValueError("asr.qwen_live_max_utterance_s must be in 3..12")
+        if (type(self.qwen_vad_threshold) not in (int, float)
+                or not 0 <= self.qwen_vad_threshold <= 1):
+            raise ValueError("asr.qwen_vad_threshold must be in 0..1")
         for name in ("qwen_context_bias", "qwen_cache_prompt", "qwen_verify_hints"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"asr.{name} must be boolean")
@@ -519,8 +523,11 @@ def vad_for_haas_game_audio(cfg: VadConfig, *, explicit_threshold: bool | None =
 
 def vad_for_qwen_game_audio(cfg: VadConfig, *, live: bool,
                             explicit_keys: set[str] | frozenset[str],
-                            live_cap_s: float | None = None) -> VadConfig:
+                            live_cap_s: float | None = None,
+                            threshold: float | None = None) -> VadConfig:
     """Backend live cap and shorter VOD defaults; preserve explicit VOD limits."""
+    if threshold is not None:
+        cfg = replace(cfg, threshold=threshold)
     if live:
         if live_cap_s is None:
             return cfg

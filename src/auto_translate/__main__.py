@@ -293,7 +293,7 @@ def _main(resources: ExitStack) -> None:
             "on" if vad_cfg.fallback_s > 0 else "off",
         )
     elif cfg.models.asr_backend == "qwen3-asr":
-        from .config import vad_for_qwen_game_audio
+        from .config import vad_for_qwen_game_audio, get_backend_config
         qwen_vad_profile = get_backend_config(cfg, "asr", "qwen3-asr",
                                               explicit_overrides=asr_cli_overrides)
         vad_cfg = vad_for_qwen_game_audio(

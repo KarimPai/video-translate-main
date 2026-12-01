@@ -457,7 +457,8 @@
 "火威青" = {}
 
 # Stream topics, enabled when the title or tags contain a "match" word.
-# "asr" words bias speech recognition toward the topic's vocabulary;
+# "asr" words are available to topic-aware recognition consumers (not Qwen's
+# names-only production hint list);
 # "terms" are added to the translation glossary for that stream only.
 [topics.gta6]
 # Only activate character-name candidates for GTA VI, not generic GTA V/HoloGTA.

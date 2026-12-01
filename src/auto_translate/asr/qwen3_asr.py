@@ -570,15 +570,20 @@ class Qwen3ASR:
         return (reason in {"repeated_character", "repeated_kana_loop",
                            "implausible_length", "implausible_speech_rate"}
                 and self.cfg.recover_rejected_speech and not probe
+                and (not getattr(self, "_reliable_decode", False) or self.cfg.qwen_recovery_attempts)
                 and self.last_detected_language == "ja" and len(audio) >= 6 * 16000
                 and deadline - time.monotonic() > 1.25)
 
     def _salvage(self, audio: np.ndarray, text: str, deadline: float, generation: int) -> str | None:
         raw, language = self.last_raw_transcript, self.last_detected_language
         try:
-            candidate = self._recover_truncated_utterance(
-                audio, probe=False, deadline=deadline, generation=generation,
-            )
+            if getattr(self, "_reliable_decode", False):
+                candidate = self._decode(audio, probe=False, no_context=True,
+                                         deadline=deadline, generation=generation)
+            else:
+                candidate = self._recover_truncated_utterance(
+                    audio, probe=False, deadline=deadline, generation=generation,
+                )
             self._remaining(deadline, generation)
         except CancelledError:
             # Discard partial recovery metadata before releasing inference
@@ -806,13 +811,22 @@ class Qwen3ASR:
         deadline = time.monotonic() + timeout if deadline is None else deadline
         try:
             with self._inference(deadline, generation):
+                if getattr(self, "_reliable_decode", False):
+                    if self._recovery_used or not self.cfg.qwen_recovery_attempts:
+                        return ""
+                    self._recovery_used = True
                 text = self._decode(audio, probe=probe, no_context=True,
                                     deadline=deadline, generation=generation)
                 with self._state_lock:
                     self._remaining(deadline, generation)
+                    reason = transcript_problem(text, len(audio) / 16000)
                     if not text:
                         self.last_rejection = "no_speech"
-                    return text
+                    elif reason:
+                        self.last_rejection = reason
+                    else:
+                        self.last_rejection = None
+                    return text if not reason else ""
         except CancelledError:
             return ""
         except (Qwen3ASRError, httpx.HTTPError) as exc:

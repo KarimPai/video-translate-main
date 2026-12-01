@@ -148,3 +148,17 @@ def test_stream_keywords_use_only_supplied_readings_and_are_bounded():
     assert scoped_haas_keywords(context, pairs) == pairs[:2]
     with pytest.raises(ValueError):
         AsrConfig(haas_context_keywords=["さくらみこ"])
+
+
+@pytest.mark.parametrize("confidence,expected", [(.84, ""), (.85, "やばい")])
+def test_subsecond_reply_uses_stronger_vad_requirement(confidence, expected):
+    model = backend()
+    def decode(*args, **kwargs):
+        model.last_detected_language = "ja"
+        model.last_raw_transcript = "やばい"
+        return "やばい"
+    model._decode = Mock(side_effect=decode)
+    assert model.recover_dialogue(np.full(8000, .1, dtype=np.float32), "",
+                                 probe=False, vad_confidence=confidence,
+                                 deadline=time.monotonic() + 10) == expected
+    assert model._decode.call_count == int(bool(expected))

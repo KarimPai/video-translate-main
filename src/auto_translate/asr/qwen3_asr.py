@@ -872,18 +872,21 @@ class Qwen3ASR:
                 try:
                     candidate = self._decode(np.pad(audio, (1600, 1600)), probe=False,
                                              no_context=True, deadline=end, generation=generation)
-                    if (not cancelled() and self.last_detected_language in ("ja", "en", "id", "ms")
-                            and not transcript_problem(candidate, len(audio) / 16000)):
-                        self.last_rejection = None
-                        accepted = True
-                        log.info("Qwen short empty recovery accepted: vad=%.3f chars=%d",
-                                 vad_confidence, len(candidate))
-                        return candidate
+                    with self._state_lock:
+                        self._remaining(end, generation)
+                        if (not cancelled() and self.last_detected_language in ("ja", "en", "id", "ms")
+                                and not transcript_problem(candidate, len(audio) / 16000)):
+                            self.last_rejection = None
+                            accepted = True
+                            log.info("Qwen short empty recovery accepted: vad=%.3f chars=%d",
+                                     vad_confidence, len(candidate))
+                            return candidate
                 except (Qwen3ASRError, httpx.HTTPError, CancelledError):
                     pass
                 finally:
-                    if not accepted and generation == self._generation:
-                        self.last_raw_transcript, self.last_detected_language, self.last_rejection = original
+                    with self._state_lock:
+                        if not accepted and not self._cancelled(generation):
+                            self.last_raw_transcript, self.last_detected_language, self.last_rejection = original
         except (CancelledError, _UtteranceDeadline):
             pass
         return text

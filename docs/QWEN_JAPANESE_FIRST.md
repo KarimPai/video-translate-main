@@ -30,9 +30,12 @@ explicit VOD caps remain respected. --vad-threshold takes precedence for VOD.
 No other backend's VAD setting is changed. The longer live cap is not a fixed
 chunk duration: existing adaptive pause splitting still applies.
 
-Only glossary-backed scene vocabulary is passed: host, cast, scoped names and
-active topic terms, at most 12 terms / 220 characters. Full metadata, prior
-transcripts and the complete glossary are not passed. List-like prompt echoes
+Only names from the profiled host and cast are passed, with up to one
+unambiguous alias per talent (at most eight terms / 220 characters). Generic
+GTA vocabulary and other topic terms remain available to translation and
+other existing consumers, not Qwen production recognition. Full metadata,
+prior transcripts and the complete glossary are not passed. The actual
+hint list appears in the startup log. List-like prompt echoes
 are sent through the existing independent recovery path. Optional
 qwen_verify_hints=true compares an accepted cue containing a hinted spelling
 with one unhinted decode and conservatively uses the unhinted candidate if

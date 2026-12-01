@@ -35,7 +35,7 @@ from ..llama_server import (
 from ..runtime_diagnostics import update_metrics
 from ..text_filter import trim_repetition_tail
 from ..windows_subprocess import check_running, stopping
-from .context_echo import speech_key
+from .context_echo import context_match, speech_key
 from .quality_guard import transcript_problem
 
 log = logging.getLogger(__name__)
@@ -248,8 +248,8 @@ class Qwen3ASR:
         # Production has no shared samples or speculative text de-duplication.
         self._truncation_recovery_overlap_s = 0.0
         self.context = context.strip()[: cfg.max_context_chars]
-        # Dedicated opt-in experiment; generic stream/name context is NOT
-        # automatically sent to the model (avoids vocabulary hallucinations).
+        # Never send free-form stream descriptions or previous transcripts.
+        # The pipeline supplies a separately selected list of known names.
         self._vocabulary_hint = ""
         self._recent: deque[str] = deque(maxlen=cfg.recent_context_lines)
         self._accepted_keys: deque[str] = deque(maxlen=32)
@@ -381,6 +381,31 @@ class Qwen3ASR:
     def _recognize(self, audio: np.ndarray, probe: bool, deadline: float, generation: int) -> str:
         text = self._transcribe_with_retries(audio, probe, deadline, generation)
         reason = transcript_problem(text, len(audio) / 16000)
+        hint = getattr(self, "_vocabulary_hint", "")
+        self.last_match_score = 0.0
+        if not probe and not reason and hint and not self._recovery_used:
+            self.last_match_score = context_match(text, "人名:" + hint)
+            if self.last_match_score >= 0.75:
+                reason = "context_echo"
+            elif (getattr(self.cfg, "qwen_verify_hints", False)
+                  and self.cfg.qwen_recovery_attempts
+                  and any(speech_key(term) in speech_key(text) for term in hint.split(", ")
+                          if speech_key(term))
+                  and self._remaining(deadline, generation) > 2.0):
+                # A same-model unhinted check is evidence of disagreement, not truth.
+                self._recovery_used = True
+                original = (self.last_raw_transcript, self.last_detected_language)
+                try:
+                    candidate = self._decode(audio, probe=False, no_context=True,
+                                             deadline=deadline, generation=generation)
+                    if not transcript_problem(candidate, len(audio) / 16000):
+                        if speech_key(candidate) != speech_key(text):
+                            log.info("Qwen hinted/unhinted disagreement; retaining unhinted candidate")
+                        text = candidate
+                    else:
+                        self.last_raw_transcript, self.last_detected_language = original
+                except (Qwen3ASRResponseError, Qwen3ASRTruncationError, httpx.HTTPError):
+                    self.last_raw_transcript, self.last_detected_language = original
         if (not (getattr(self, "_reliable_decode", False) and self._recovery_used)
                 and self._should_salvage(audio, probe, deadline, reason)):
             self._recovery_used = True
@@ -785,12 +810,29 @@ class Qwen3ASR:
                     if accepted_keys:
                         accepted_keys.pop()
 
+    def set_context(self, words: str) -> None:
+        """Apply an already scoped list, never a stream description or prompt."""
+        if not getattr(self.cfg, "qwen_context_bias", True) or self.cfg.language != "ja":
+            self.set_vocabulary_hint("")
+            return
+        terms = []
+        for word in re.split(r"[、,，;；\n]", words):
+            word = word.strip()
+            if (word and word not in terms and len(word) <= 32
+                    and re.fullmatch(r"[ぁ-ヿ一-鿿々ー・A-Za-z0-9 ]+", word)
+                    and len(", ".join([*terms, word])) <= 220):
+                terms.append(word)
+            if len(terms) >= 12:
+                break
+        self.set_vocabulary_hint(", ".join(terms))
+
     def set_vocabulary_hint(self, words: str) -> None:
         """Set a bounded *experimental* ASR vocabulary, or clear with ''.
 
         This is intentionally separate from stream context/name-fusion. A
         static hotword list must not become an instruction to invent dialogue.
-        The production default is no system message at all.
+        Explicit experimental hints also work in auto mode; ordinary
+        production hints are set only by set_context in Japanese mode.
         """
         if not isinstance(words, str):
             raise TypeError("Vocabulary hint must be a string")
@@ -855,7 +897,8 @@ class Qwen3ASR:
                 or not self.cfg.qwen_recovery_attempts or self._recovery_used or text or probe
                 or self.last_rejection not in ("empty", "no_speech")
                 or vad_confidence is None or vad_confidence < 0.65
-                or not 0.8 <= len(audio) / 16000 <= 3.0 or cancelled()
+                or not 0.25 <= len(audio) / 16000 <= 3.0
+                or (len(audio) < 0.8 * 16000 and vad_confidence < 0.85) or cancelled()
                 or not np.isfinite(audio).all() or float(np.mean(audio * audio)) < 0.00001):
             return text
         end = min(deadline, time.monotonic() + 3.0)
@@ -965,6 +1008,7 @@ class Qwen3ASR:
             "temperature": 0.0 if not probe else 0.3,
             "max_tokens": max_tokens,
             "stream": False,
+            "cache_prompt": getattr(self.cfg, "qwen_cache_prompt", False),
         }
 
         if getattr(self, "_reliable_decode", False) and not probe:

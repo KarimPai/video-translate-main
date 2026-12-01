@@ -280,6 +280,8 @@ class AsrConfig:
     server_path: str = ""
     speech_server_path: str = ""
     haas_keywords: list[str] = field(default_factory=list)
+    # Explicit verified written=reading pairs, enabled only on matching streams.
+    haas_context_keywords: list[str] = field(default_factory=list)
     haas_dialogue_recovery: bool = False
     haas_normalize_audio: bool = True
     haas_noise_reduction: str = ""  # opt-in RE-USE: near_field or far_field
@@ -332,6 +334,12 @@ class AsrConfig:
             for word in self.haas_keywords
         ):
             raise ValueError("asr.haas_keywords must contain nonempty single-line strings")
+        if (not isinstance(self.haas_context_keywords, list) or any(
+                not isinstance(pair, str) or pair.count("=") != 1
+                or not all(part.strip() for part in pair.split("="))
+                or "\n" in pair or "\r" in pair
+                for pair in self.haas_context_keywords)):
+            raise ValueError("asr.haas_context_keywords requires written=reading pairs")
         if self.haas_noise_reduction not in ("", "near_field", "far_field"):
             raise ValueError("asr.haas_noise_reduction must be empty, near_field or far_field")
         if not isinstance(self.mmproj_path, str):
@@ -495,6 +503,19 @@ def vad_for_haas_game_audio(cfg: VadConfig, *, explicit_threshold: bool | None =
         explicit_threshold = abs(cfg.threshold - default_threshold) >= 1e-9
     threshold = cfg.threshold if explicit_threshold else 0.28
     return replace(cfg, threshold=threshold, fallback_s=0.0)
+
+
+def vad_for_qwen_game_audio(cfg: VadConfig, *, live: bool,
+                            explicit_keys: set[str] | frozenset[str]) -> VadConfig:
+    """Shorter default VOD windows, respecting every explicit user setting."""
+    if live:
+        return cfg
+    updates = {}
+    if "max_utterance_s" not in explicit_keys:
+        updates["max_utterance_s"] = min(cfg.max_utterance_s, 12.0)
+    if "max_split_extension_s" not in explicit_keys:
+        updates["max_split_extension_s"] = min(cfg.max_split_extension_s, 2.0)
+    return replace(cfg, **updates)
 
 
 def vad_for_haas_dialogue(cfg: VadConfig) -> VadConfig:

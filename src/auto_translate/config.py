@@ -296,6 +296,10 @@ class AsrConfig:
     # Qwen only: conservative post-ASR correction and CUDA attention control.
     qwen_name_correction: bool = True
     qwen_flash_attention: bool = True
+    qwen_context_bias: bool = True
+    qwen_cache_prompt: bool = False
+    # Optional independent acoustic check of name-biased or forced-JA output.
+    qwen_verify_hints: bool = False
     # Conservative recovery for token-limit failures; legacy mode remains available.
     qwen_reliable_decode: bool = True
     qwen_token_min: int = 96
@@ -356,6 +360,9 @@ class AsrConfig:
             raise ValueError("asr.recover_rejected_speech must be a boolean")
         if type(self.qwen_name_correction) is not bool or type(self.qwen_flash_attention) is not bool:
             raise ValueError("Qwen name correction and Flash Attention switches must be boolean")
+        for name in ("qwen_context_bias", "qwen_cache_prompt", "qwen_verify_hints"):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"asr.{name} must be boolean")
         if type(self.qwen_reliable_decode) is not bool or type(self.qwen_recover_empty_short) is not bool:
             raise ValueError("Qwen recovery switches must be boolean")
         if (type(self.qwen_token_min) is not int or type(self.qwen_token_max) is not int
@@ -509,7 +516,8 @@ def vad_for_qwen_game_audio(cfg: VadConfig, *, live: bool,
                             explicit_keys: set[str] | frozenset[str]) -> VadConfig:
     """Shorter default VOD windows, respecting every explicit user setting."""
     if live:
-        return cfg
+        return replace(cfg, max_utterance_s=(
+            cfg.max_utterance_s if "live_max_utterance_s" in explicit_keys else 10.0))
     updates = {}
     if "max_utterance_s" not in explicit_keys:
         updates["max_utterance_s"] = min(cfg.max_utterance_s, 12.0)
@@ -783,6 +791,11 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
             if field_name not in profile:
                 merged[field_name] = default
 
+    # Qwen is Japanese-first. A shared [asr] language="auto" from an older
+    # config must not silently disable its backend-specific default.
+    # Explicit Qwen profile or CLI choices still take precedence.
+    if backend_type == "asr" and backend_name == "qwen3-asr":
+        merged["language"] = "ja"
     # Layer 2: backend-specific profile overrides common
     merged.update(profile)
     # Layer 3: explicit GUI/CLI overrides (highest priority)

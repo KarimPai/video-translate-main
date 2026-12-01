@@ -428,9 +428,7 @@ def _qwen3_asr_factory(config: Any, **kwargs: Any) -> Any:
         )
     model_name = Path(model_path).name
     projector_name = f"mmproj-{model_name}"
-    allowed_projectors = {projector_name.casefold()}
-    if model_name.casefold() == _QWEN3_ASR_DEFAULT_MODEL.casefold():
-        allowed_projectors.add(_QWEN3_ASR_BF16_PROJECTOR.casefold())
+    allowed_projectors = {name.casefold() for name in _qwen3_projector_names(model_name)}
     if (model_name.casefold().startswith("mmproj-")
             or Path(mmproj_path).name.casefold() not in allowed_projectors):
         raise ValueError(
@@ -484,12 +482,23 @@ def _find_qwen3_asr_model() -> str:
     return ""
 
 
+def _qwen3_projector_names(model_name: str) -> list[str]:
+    """Only exact checkpoint identity; allow higher precision for known pairs."""
+    if model_name.casefold() == _QWEN3_ASR_DEFAULT_MODEL.casefold():
+        return [_QWEN3_ASR_BF16_PROJECTOR, f"mmproj-{model_name}"]
+    # The JA fine-tune has a distinct encoder. Never use the base Qwen mmproj
+    # just because the model size is the same. These optional names are accepted
+    # only for an explicitly selected JA checkpoint and must come from its weights.
+    if model_name.casefold() == "qwen3-asr-1.7b-ja-q8_0.gguf":
+        return ["mmproj-Qwen3-ASR-1.7B-JA-BF16.gguf",
+                "mmproj-Qwen3-ASR-1.7B-JA-F16.gguf", f"mmproj-{model_name}"]
+    return [f"mmproj-{model_name}"]
+
+
 def _find_qwen3_asr_mmproj(model_path: str) -> str:
-    """Prefer BF16 for standard Q8_0; otherwise infer the exact sibling."""
+    """Prefer a higher-precision projector from the exact checkpoint."""
     model = Path(model_path).expanduser()
-    names = [f"mmproj-{model.name}"]
-    if model.name.casefold() == _QWEN3_ASR_DEFAULT_MODEL.casefold():
-        names.insert(0, _QWEN3_ASR_BF16_PROJECTOR)
+    names = _qwen3_projector_names(model.name)
     for name in names:
         projector = model.with_name(name)
         if projector.is_file() and projector.resolve().parent == model.resolve().parent:

@@ -129,7 +129,7 @@ class VadConfig:
             raise ValueError("SileroVAD must use cpu to preserve GPU memory for the models and playback")
 
 
-LLAMA_SERVER_PATH = ".runtime/llama-b12719-cuda12/llama-server.exe"
+LLAMA_SERVER_PATH = ".runtime/llama-b12912-cuda12/llama-server.exe"
 
 
 @dataclass

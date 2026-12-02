@@ -11,6 +11,7 @@ translate_backend = "gemma4"    # Translation: gemma4, plamo, plamo8b, hymt, hym
 # Common ASR settings (shared across backends; backend-specific overrides below)
 [asr]
 model_path = "haas-ja-v1.0"
+# Empty uses the shared llama.cpp default for Ruby and Qwen; Haas uses speech_server_path.
 server_path = ""
 speech_server_path = ""
 cuda_device = 0
@@ -28,9 +29,7 @@ blocklist = []
 # Common translation settings (shared across backends; backend-specific overrides below)
 [translate]
 model_path = "models/gemma4/google_gemma-4-E4B-it-Q4_K_M.gguf"
-# Legacy runtime path retained for existing installs. Check --version, not the directory name.
-# Optional upgraded runtime: .runtime/llama-b12912-cuda12/llama-server.exe
-server_path = ".runtime/llama-b12719-cuda12/llama-server.exe"
+server_path = ".runtime/llama-b12912-cuda12/llama-server.exe"
 gpu_layers = 42
 context_size = 4096
 cuda_device = 0
@@ -124,7 +123,7 @@ style = ""
 # qwen_vad_threshold = 0.28  # Qwen-specific onset; CLI VOD override still wins
 # model_path = "models/qwen3-asr/Qwen3-ASR-1.7B-Q8_0.gguf"
 # mmproj_path = "models/qwen3-asr/mmproj-Qwen3-ASR-1.7B-BF16.gguf"  # Optional pin; Q8_0 also supported.
-# server_path = ".runtime/llama-b12719-cuda12/llama-server.exe"
+# server_path = ".runtime/llama-b12912-cuda12/llama-server.exe"
 # threads = 4
 # cuda_device = 0
 # startup_timeout_s = 180
@@ -158,7 +157,7 @@ style = ""
 # ruby_vad_live_soft_cap_s = 8.0
 # ruby_vad_live_hard_cap_s = 10.0
 # qwen_flash_attention = true  # CUDA only; disable if unsupported
-# server_path = ".runtime/llama-b12719-cuda12/llama-server.exe"
+# server_path = ".runtime/llama-b12912-cuda12/llama-server.exe"
 # threads = 4
 # cuda_device = 0
 # startup_timeout_s = 180

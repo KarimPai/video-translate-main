@@ -2,9 +2,9 @@
 
 Windows-oriented local video translation project with **interchangeable speech recognition and translation models**, English-only subtitles, and an embedded MPV player.
 
-[![CI](https://github.com/KarimPai/video-translate-main/actions/workflows/universal-checks.yml/badge.svg?branch=experiment%2Fhaas-dialogue-silero63)](https://github.com/KarimPai/video-translate-main/actions/workflows/universal-checks.yml)
+[![CI](https://github.com/KarimPai/video-translate-main/actions/workflows/universal-checks.yml/badge.svg?branch=main)](https://github.com/KarimPai/video-translate-main/actions/workflows/universal-checks.yml)
 
-This checkout uses the `experiment/haas-dialogue-silero63` branch for Ruby-ASR and the experimental speech upgrades. Models run locally; YouTube playback requires network access.
+The `main` branch includes Ruby-ASR and the optional speech upgrades. Models run locally; YouTube playback requires network access.
 
 ## Features
 
@@ -58,7 +58,7 @@ This is a single-ASR pipeline: choosing one backend does not automatically run a
 From PowerShell on Windows:
 
 ```powershell
-git clone --branch experiment/haas-dialogue-silero63 https://github.com/KarimPai/video-translate-main.git
+git clone https://github.com/KarimPai/video-translate-main.git
 cd video-translate-main
 uv sync --extra gui --extra diagnostics --extra asr
 ```
@@ -227,7 +227,7 @@ Local configuration, model files, runtime binaries, virtual environments and log
 From the project directory:
 
 ```powershell
-git pull --ff-only origin experiment/haas-dialogue-silero63
+git pull --ff-only origin main
 uv sync --locked --extra gui --extra diagnostics --extra asr --extra vad
 ```
 
@@ -246,4 +246,4 @@ uv run --locked --group ci ruff check src tests
 uv run --locked --group ci --extra gui --extra asr --extra vad python -m pytest -q
 ```
 
-Review `uv.lock` and verify the resulting environment before committing any resolver changes. To persist Ruby preparation dependencies in the lock rather than using the isolated overlay in the Ruby guide, run `uv add --optional ruby-prep --no-sync "safetensors==0.8.0" "filelock>=3"` and include `--extra ruby-prep` when synchronizing that environment. There is no need to prepare or redownload an already verified model. The existing pinned yt-dlp, Silero and speech.cpp versions remain unchanged. The new sample GPU reserve settings are opt-in for existing private configurations; check available memory before adopting them.
+Review `uv.lock` and verify the resulting environment before committing any resolver changes. Ruby preparation dependencies are already declared in the lock; include `--extra ruby-prep` when synchronizing that environment. There is no need to prepare or redownload an already verified model. The existing pinned yt-dlp, Silero and speech.cpp versions remain unchanged. The new sample GPU reserve settings are opt-in for existing private configurations; check available memory before adopting them.

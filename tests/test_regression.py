@@ -1407,7 +1407,8 @@ def test_whisper_find_cached_model_accepts_complete():
         with mock.patch("auto_translate.asr.whisper_turbo.try_to_load_from_cache") as mock_load:
             mock_load.return_value = complete_dir / "model.bin"
             result = WhisperASR._find_cached_model("repo/id")
-        assert result == complete_dir
+        assert result is not None
+        assert result.samefile(complete_dir)
 
 
 # ---------------------------------------------------------------------------

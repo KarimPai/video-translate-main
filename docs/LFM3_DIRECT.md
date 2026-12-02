@@ -28,3 +28,17 @@ settings/CLI still apply), with speculative negative probes disabled. No
 previous subtitle text is fed back to the model. Native streaming Japanese
 translation is not used. Mixed speech, name accuracy, non-speech rejection,
 VRAM, and six-hour playback stability require a real-model smoke test.
+
+## Decode quality and recovery
+
+The default direct prompt asks for complete audible dialogue, English-only text,
+neutral subjects, digits, and no sound descriptions. Scoped name spellings are
+selected only from the existing host/cast glossary (disable with
+`lfm3_name_hints = false`). They are advisory, never evidence of speech.
+Token defaults are 256–1024, 64 tokens per audio second, and one unhinted retry
+at the configured maximum within the original utterance deadline. If a full
+translation remains unavailable, a validated complete-sentence prefix may be
+published; no missing words are fabricated. A partial subtitle is not proof of
+complete translation. Explicit noise labels and weak-VAD repeated sound-only
+outputs are filtered conservatively. Actual accuracy and hallucination rates
+still require listening to matched source audio. BF16 and VAD defaults are unchanged.

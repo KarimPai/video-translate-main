@@ -489,7 +489,7 @@ def _lfm3_direct_factory(config: Any, **kwargs: Any) -> Any:
     validate_pair(model, projector)
     return LFM3Direct(replace(config, model_path=str(model), mmproj_path=str(projector),
                               language="auto", qwen_context_bias=False, qwen_cache_prompt=False,
-                              qwen_reliable_decode=True, qwen_recovery_attempts=0))
+                              qwen_reliable_decode=True, qwen_recover_empty_short=False))
 
 
 def _qwen3_asr_family(path: str) -> str | None:

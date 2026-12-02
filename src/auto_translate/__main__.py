@@ -446,6 +446,11 @@ def _main(resources: ExitStack) -> None:
         print(f"Error: ASR backend '{asr_backend_name}' cannot start: {exc}", file=sys.stderr)
         sys.exit(1)
     resources.callback(asr.close)
+    if direct and asr.cfg.lfm3_name_hints:
+        from .stream_context import lfm3_stream_name_pairs
+        pairs = lfm3_stream_name_pairs(stream_context, glossary)
+        asr.set_name_hints(pairs)
+        log.info("LFM3 scoped name spellings: %d candidates", len(pairs))
     if asr_backend_name == "ruby-asr" and asr.cfg.qwen_context_bias:
         from .stream_context import qwen_stream_vocabulary
         asr.set_vocabulary_hint(", ".join(qwen_stream_vocabulary(stream_context, glossary)))

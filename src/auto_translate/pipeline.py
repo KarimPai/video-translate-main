@@ -744,8 +744,14 @@ def run_asr(
                          raw_text="" if reviewed else _raw_transcript(asr)[:160], vad_confidence=utt.vad_confidence,
                          source_start_s=utt.start_s, source_end_s=utt.end_s,
                          retries=asr_attempt)
-            log.info("Rejected ASR %.2f-%.2fs (%s) vad_conf=%s probe=%s",
+            log.info("Rejected %s %.2f-%.2fs (%s) vad_conf=%s probe=%s",
+                     "LFM3 direct" if direct else "ASR",
                      utt.start_s, utt.end_s, reason, utt.vad_confidence, utt.probe)
+            if direct:
+                log.info("LFM3 rejected completion requested=%s actual=%s finish=%s",
+                         getattr(asr, "last_requested_tokens", None),
+                         getattr(asr, "last_completion_tokens", None),
+                         getattr(asr, "last_finish_reason", None))
             log.debug("Rejected ASR raw transcript: %s", _raw_transcript(asr)[:160])
             break
         if cancelled(utt.generation):
@@ -767,6 +773,18 @@ def run_asr(
                     vod_work.resolve(cache_ids, utt.generation)
             continue
         if direct:
+            guard = getattr(asr, "reject_utterance", None)
+            reason = guard(text, utt) if callable(guard) else None
+            if reason:
+                increment_counter("asr_rejected")
+                record_event("direct_translation_rejected", reason=reason, generation=utt.generation,
+                             source_start_s=utt.start_s, source_end_s=utt.end_s,
+                             vad_confidence=utt.vad_confidence)
+                log.info("LFM3 rejected %.2f-%.2fs (%s) vad_conf=%s",
+                         utt.start_s, utt.end_s, reason, utt.vad_confidence)
+                if vod_work is not None:
+                    vod_work.resolve(cache_ids, utt.generation)
+                continue
             en = sanitize_english_output(text, allow_japanese=False)
             if not en or has_generation_loop(en) or looks_like_prompt_echo(en):
                 increment_counter("dropped")
@@ -779,7 +797,10 @@ def run_asr(
                          if record_speech_cb is not None else None)
             record_event("direct_translation_complete", generation=utt.generation,
                          source_start_s=utt.start_s, source_end_s=utt.end_s,
-                         elapsed_s=utt.timings.asr_end - utt.timings.asr_start)
+                         elapsed_s=utt.timings.asr_end - utt.timings.asr_start,
+                         requested_tokens=getattr(asr, "last_requested_tokens", None),
+                         completion_tokens=getattr(asr, "last_completion_tokens", None),
+                         finish_reason=getattr(asr, "last_finish_reason", None))
             update_metrics(stages={"asr_s": utt.timings.asr_end - utt.timings.asr_start})
             out_q.put(SourceSubtitle(utt.start_s, utt.end_s, "", en, utt.timings,
                                      generation=utt.generation, speech_start_s=utt.speech_start_s,

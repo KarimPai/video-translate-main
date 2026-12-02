@@ -84,6 +84,13 @@ def qwen_stream_vocabulary(context: StreamContext, glossary: Glossary) -> list[s
     return selected
 
 
+def lfm3_stream_name_pairs(context: StreamContext, glossary: Glossary) -> list[tuple[str, str]]:
+    """Map only existing scoped talent names/aliases to verified English spellings."""
+    spellings = dict(glossary.terms)
+    return [(name, spellings[name]) for name in qwen_stream_vocabulary(context, glossary)
+            if name in spellings and spellings[name][:1].isupper()]
+
+
 def scoped_haas_keywords(context: StreamContext, pairs: list[str],
                          limit: int = 6) -> list[str]:
     """Select verified pairs only; never infer Japanese readings from metadata."""

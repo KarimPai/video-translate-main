@@ -303,6 +303,7 @@ class AsrConfig:
     qwen_vad_threshold: float = 0.28
     # Optional independent acoustic check of name-biased or forced-JA output.
     qwen_verify_hints: bool = False
+    lfm3_name_hints: bool = True  # stream-scoped Japanese-to-English name spellings
     # Conservative recovery for token-limit failures; legacy mode remains available.
     qwen_reliable_decode: bool = True
     qwen_token_min: int = 96
@@ -382,7 +383,7 @@ class AsrConfig:
         if (type(self.qwen_vad_threshold) not in (int, float)
                 or not 0 <= self.qwen_vad_threshold <= 1):
             raise ValueError("asr.qwen_vad_threshold must be in 0..1")
-        for name in ("qwen_context_bias", "qwen_cache_prompt", "qwen_verify_hints"):
+        for name in ("qwen_context_bias", "qwen_cache_prompt", "qwen_verify_hints", "lfm3_name_hints"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"asr.{name} must be boolean")
         if type(self.qwen_reliable_decode) is not bool or type(self.qwen_recover_empty_short) is not bool:
@@ -917,8 +918,9 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
         merged.update(model_path=f"models/lfm3-audio/{DECODER}", language="auto",
                       context_size=4096, response_timeout_s=30.0,
                       qwen_context_bias=False, qwen_reliable_decode=True,
-                      qwen_recovery_attempts=0, qwen_cache_prompt=False,
-                      qwen_token_min=128, qwen_token_max=512, qwen_tokens_per_second=32.0)
+                      qwen_recovery_attempts=1, qwen_cache_prompt=False,
+                      qwen_recover_empty_short=False,
+                      qwen_token_min=256, qwen_token_max=1024, qwen_tokens_per_second=64.0)
     # Layer 2: backend-specific profile overrides common
     merged.update(profile)
     # Layer 3: explicit GUI/CLI overrides (highest priority)

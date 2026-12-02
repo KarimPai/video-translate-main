@@ -322,7 +322,7 @@ class Qwen3ASR:
             except _UtteranceDeadline:
                 # Initial warmup is optional after a successful health check.
                 # Restart warmup must still propagate the utterance deadline.
-                log.warning("Qwen3-ASR initial warmup timed out after %.1fs", cfg.response_timeout_s)
+                log.warning("%s initial warmup timed out after %.1fs", self.backend_name, cfg.response_timeout_s)
             check_running()
         except BaseException:
             self.close()
@@ -517,7 +517,7 @@ class Qwen3ASR:
                              or (status is not None and 500 <= status < 600))
                 if not transient:
                     raise Qwen3ASRError(f"Qwen3-ASR permanent HTTP failure: {exc}") from exc
-                log.warning("Qwen3-ASR transient HTTP failure (attempt %d/%d): %s", attempt + 1, attempts, exc)
+                log.warning("%s transient HTTP failure (attempt %d/%d): %s", self.backend_name, attempt + 1, attempts, exc)
             if attempt + 1 < attempts:
                 try:
                     self._wait_retry(0.5 * (attempt + 1), deadline, generation)
@@ -910,7 +910,7 @@ class Qwen3ASR:
         except (CancelledError, _UtteranceDeadline):
             raise
         except (Qwen3ASRError, httpx.HTTPError) as exc:
-            log.warning("Qwen3-ASR warmup failed (may still work): %s", exc)
+            log.warning("%s warmup failed (may still work): %s", self.backend_name, exc)
 
     def _token_budget(self, audio: np.ndarray) -> int:
         return min(self.token_hard_limit, self.cfg.qwen_token_max, max(self.cfg.qwen_token_min,
@@ -1075,12 +1075,12 @@ class Qwen3ASR:
             raise Qwen3ASRResponseError("Invalid HTTP encoding in llama-server response") from exc
         except httpx.TimeoutException:
             elapsed_on_timeout = time.perf_counter() - t0
-            log.warning("Qwen3-ASR HTTP timeout after %.1fs", elapsed_on_timeout)
+            log.warning("%s HTTP timeout after %.1fs", self.backend_name, elapsed_on_timeout)
             update_metrics(counters={"asr_stall_count": 1})
             raise
         except httpx.HTTPError as exc:
             elapsed_on_error = time.perf_counter() - t0
-            log.error("Qwen3-ASR HTTP error after %.1fs: %s", elapsed_on_error, exc)
+            log.error("%s HTTP error after %.1fs: %s", self.backend_name, elapsed_on_error, exc)
             raise
 
         try:
@@ -1130,7 +1130,7 @@ class Qwen3ASR:
                                  self.backend_name, len(audio) / 16000, tokens, len(prefix))
                         update_metrics(counters={"asr_truncated_recovered": 1})
                         return prefix
-                raise Qwen3ASRTruncationError("Qwen3-ASR output truncated; no validated prefix")
+                raise Qwen3ASRTruncationError(f"{self.backend_name} output truncated; no validated prefix")
             prefer_split = bool(getattr(self, "_prefer_split_on_truncation", False))
             if (prefer_split and max_tokens < 512
                     and len(audio) >= LONG_TRUNCATION_SPLIT_MIN_S * 16000):
@@ -1214,7 +1214,7 @@ class Qwen3ASR:
             raise Qwen3ASRError("Qwen3-ASR restart limit reached within five minutes; server is unstable")
         self._restart_timestamps.append(now)
         self._restarts = len(self._restart_timestamps)
-        log.warning("Restarting Qwen3-ASR server (attempt %d)", self._restarts)
+        log.warning("Restarting %s server (attempt %d)", self.backend_name, self._restarts)
         try:
             self.server.reset_for_restart(deadline=deadline, check=check)
             check()

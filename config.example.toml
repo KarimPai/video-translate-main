@@ -291,3 +291,9 @@ mmproj_path = "models/lfm3-audio/mmproj-LFM3-Audio-2B-BF16.gguf"
 context_size = 4096
 response_timeout_s = 30.0
 live_response_timeout_s = 20.0
+# Direct translation shares the bounded HTTP token settings with Qwen/Ruby.
+qwen_token_min = 256
+qwen_token_max = 1024
+qwen_tokens_per_second = 64.0
+qwen_recovery_attempts = 1
+lfm3_name_hints = true

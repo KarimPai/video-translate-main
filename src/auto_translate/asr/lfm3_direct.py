@@ -25,11 +25,11 @@ _NO_SPEECH = {"", "no speech", "no_speech", "silence", "none", "null", "no audib
 _SOUND_LABEL = re.compile(
     r"^(?:music|background music|silence|no speech|no audible speech|inaudible|"
     r"unintelligible|noise|background noise|sound effects?|gunfire|gunshots?|"
-    r"engine noise|footsteps|explosion|applause|laughter)(?:\s+only)?$", re.I,
+    r"engine noise|footsteps|explosion|applause|laughter)(?:\s+only)?$", re.IGNORECASE,
 )
-_EFFECT_WORD = re.compile(r"(?:p[uo]m|bum|bam|bang|pop|boom|brr+|vroom|pow|pew)", re.I)
+_EFFECT_WORD = re.compile(r"(?:p[uo]m|bum|bam|bang|pop|boom|brr+|vroom|pow|pew)", re.IGNORECASE)
 _BOUNDARY = re.compile(r"[!?]+(?=\s|$)|(?<!\.)\.(?![.\d])(?=\s|$)")
-_ABBREVIATION = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc)|\b[A-Za-z])\.$", re.I)
+_ABBREVIATION = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc)|\b[A-Za-z])\.$", re.IGNORECASE)
 
 
 def _invalid_output(raw: str) -> bool:
@@ -98,10 +98,10 @@ class LFM3Direct(Qwen3ASR):
         if marker in _NO_SPEECH:
             return "none", ""
         # Explicit non-dialogue annotations, not ordinary spoken words.
-        if ((raw.startswith("[") and raw.endswith("]"))
-                or (raw.startswith("(") and raw.endswith(")"))):
-            if _SOUND_LABEL.fullmatch(marker):
-                return "none", ""
+        if (((raw.startswith("[") and raw.endswith("]"))
+                or (raw.startswith("(") and raw.endswith(")")))
+                and _SOUND_LABEL.fullmatch(marker)):
+            return "none", ""
         text = _validated_english(raw)
         return ("en", text) if text else ("und", "")
 

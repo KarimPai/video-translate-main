@@ -807,7 +807,7 @@ _HYMT3_TRANSLATE_DEFAULTS = {
     "model_path": "models/hy-mt/Hy-MT3-1.8B-Q8_0.gguf",
     "context_size": 8192,
     "parallel_slots": 1,
-    "max_tokens": 4096,
+    "max_tokens": 512,  # Subtitle-sized initial cap; existing bounded retry can expand it.
     "temperature": 0.7,
     "top_p": 0.6,
     "top_k": 20,
@@ -893,7 +893,7 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
         merged["model_path"] = HAAS_DIALOGUE_MODEL_PATH
         merged["haas_dialogue_recovery"] = True
 
-    # Apply Tencent's documented 1.8B/7B inference settings as Hy-MT3 defaults.
+    # Apply Tencent's sampling settings with a shorter subtitle output budget.
     # A backend profile can override these, and explicit CLI overrides still win.
     if backend_type == "translate" and backend_name == "hymt3":
         for field_name, default in _HYMT3_TRANSLATE_DEFAULTS.items():

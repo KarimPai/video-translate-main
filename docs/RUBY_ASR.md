@@ -28,16 +28,16 @@ git clone --filter=blob:none --no-checkout 'https://github.com/ggml-org/llama.cp
 git -C '.runtime\ruby-preparation\llama.cpp-b12719' checkout --detach '22b99122e1dfe1d8a5175bfa2eaa8389699c0b92'
 ```
 
-`huggingface-hub` and `filelock` are project dependencies. The current `.venv` may not contain `safetensors`; check the local uv cache first and use the offline command below only when its wheel is cached. It targets the project virtual environment and never installs Python globally. The converter imports `gguf` from its checked-out `gguf-py` source.
+`huggingface-hub` is a project dependency and `filelock` is currently a locked transitive dependency. Ruby preparation uses an isolated uv dependency overlay for `safetensors`, so ordinary `uv sync` cannot remove its preparation dependency from the next invocation. The converter imports `gguf` from its checked-out `gguf-py` source. Check the cache first; the following preparation invocations resolve only the overlay from cache.
 
 ```powershell
-uv pip install --offline --python '.venv\Scripts\python.exe' 'safetensors'
-uv run --no-sync python scripts\prepare_ruby_asr.py --download-only
-uv run --no-sync python scripts\prepare_ruby_asr.py --llama-cpp '.runtime\ruby-preparation\llama.cpp-b12719'
+uv run --offline --no-sync --with 'safetensors==0.8.0' --with 'filelock==4.2.12' python -c 'import safetensors, filelock'
+uv run --offline --no-sync --with 'safetensors==0.8.0' --with 'filelock==4.2.12' python scripts\prepare_ruby_asr.py --download-only
+uv run --offline --no-sync --with 'safetensors==0.8.0' --with 'filelock==4.2.12' python scripts\prepare_ruby_asr.py --llama-cpp '.runtime\ruby-preparation\llama.cpp-b12719'
 uv run --no-sync python scripts\prepare_ruby_asr.py --verify-only
 ```
 
-If the offline dependency install reports that no cached wheel is available, stop rather than retrying online without checking/authorizing that download. The download-only step fetches only the pinned Subtitle source files; it does not download CTC/Verbatim weights or an alternative model.
+If the offline overlay reports that no cached wheel is available, stop rather than retrying online without checking/authorizing that download. The download-only step fetches only the pinned Subtitle source files; it does not download CTC/Verbatim weights or an alternative model.
 
 ## Runtime and configuration
 
@@ -51,7 +51,7 @@ Name correction uses aligned pronunciation, grammatical evidence and known talen
 
 Configure PLaMo independently under `[translate.plamo]`; do not run Qwen and Ruby simultaneously on the GPU.
 
-The configured runtime directory is `.runtime/llama-b12719-cuda12/`. Its installed server reports `1.1.0-dev`, build `12774`, commit `171527522` (Windows x86_64). That version check does not establish Ruby architecture compatibility: the server must load the prepared decoder and its matching projector before compatibility, inference quality, latency, or VRAM claims can be made. Keep the two Ruby files together; registry startup verifies their names, sibling location, pinned provenance and SHA-256 hashes. A Qwen or Qwen-JA projector is rejected.
+The legacy configured runtime directory is `.runtime/llama-b12719-cuda12/`. A previously inspected executable reported `1.1.0-dev`, build `12774`, commit `171527522` (Windows x86_64); verify the actual local executable rather than inferring the build from the folder. The b12912 CUDA 12 inference server may be tested from a separate versioned folder as described in the README. Keep the pinned converter and quantizer separate. That version check does not establish Ruby architecture compatibility: the server must load the prepared decoder and its matching projector before compatibility, inference quality, latency, or VRAM claims can be made. Keep the two Ruby files together; registry startup verifies their names, sibling location, pinned provenance and SHA-256 hashes. A Qwen or Qwen-JA projector is rejected.
 
 After preparation, verify backend discovery and launch a short existing Japanese clip before longer playback:
 
@@ -65,5 +65,5 @@ uv run --no-sync python -m auto_translate.gui_bootstrap
 The Q5 fallback should be prepared only after a measured Q8_0 memory or performance problem:
 
 ```powershell
-uv run --no-sync python scripts\prepare_ruby_asr.py --llama-cpp '.runtime\ruby-preparation\llama.cpp-b12719' --q5
+uv run --offline --no-sync --with 'safetensors==0.8.0' --with 'filelock==4.2.12' python scripts\prepare_ruby_asr.py --llama-cpp '.runtime\ruby-preparation\llama.cpp-b12719' --q5
 ```

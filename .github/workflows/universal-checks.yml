@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - experiment/haas-dialogue-silero63
   pull_request:
     branches:
       - main
+      - experiment/haas-dialogue-silero63
   workflow_dispatch:
 
 jobs:
@@ -44,9 +46,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libegl1 libopengl0 libxkbcommon-x11-0
       - name: Install locked CPU-only test dependencies
-        run: uv sync --locked --group ci --extra gui --extra asr
+        run: uv sync --locked --group ci --extra gui --extra asr --extra vad
       - name: Run full CPU-safe test suite
-        run: uv run --locked --group ci --extra gui --extra asr python -m pytest -q
+        run: uv run --locked --group ci --extra gui --extra asr --extra vad python -m pytest -q
 
   windows-cpu-tests:
     runs-on: windows-latest
@@ -62,6 +64,6 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - name: Install locked CPU-only test dependencies
-        run: uv sync --locked --group ci --extra gui --extra asr
+        run: uv sync --locked --group ci --extra gui --extra asr --extra vad
       - name: Run full CPU-safe test suite
-        run: uv run --locked --group ci --extra gui --extra asr python -m pytest -q
+        run: uv run --locked --group ci --extra gui --extra asr --extra vad python -m pytest -q

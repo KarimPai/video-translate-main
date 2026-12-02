@@ -2,9 +2,9 @@
 
 Windows-oriented local video translation project with **interchangeable speech recognition and translation models**, English-only subtitles, and an embedded MPV player.
 
-[![CI](https://github.com/KarimPai/video-translate-main/actions/workflows/universal-checks.yml/badge.svg?branch=main)](https://github.com/KarimPai/video-translate-main/actions/workflows/universal-checks.yml)
+[![CI](https://github.com/KarimPai/video-translate-main/actions/workflows/universal-checks.yml/badge.svg?branch=experiment%2Fhaas-dialogue-silero63)](https://github.com/KarimPai/video-translate-main/actions/workflows/universal-checks.yml)
 
-The `main` branch is the active implementation. Models run locally; YouTube playback requires network access.
+This checkout uses the `experiment/haas-dialogue-silero63` branch for Ruby-ASR and the experimental speech upgrades. Models run locally; YouTube playback requires network access.
 
 ## Features
 
@@ -43,7 +43,7 @@ This is a single-ASR pipeline: choosing one backend does not automatically run a
 
 ## Requirements
 
-- **Python 3.12+** and [uv](https://docs.astral.sh/uv/).
+- **Python 3.12+** and [uv](https://docs.astral.sh/uv/). Install `--extra vad` for external CPU Silero ONNX without Whisper.
 - **Windows** for the bundled Qt/MPV embedding and process-management implementation.
 - [FFmpeg](https://ffmpeg.org/) and [MPV](https://mpv.io/) available to the application; yt-dlp is installed in the project environment with its default EJS support.
 - [Deno](https://deno.com/) `2.3+` available on `PATH` for YouTube extraction and MPV playback.
@@ -58,7 +58,7 @@ This is a single-ASR pipeline: choosing one backend does not automatically run a
 From PowerShell on Windows:
 
 ```powershell
-git clone https://github.com/KarimPai/video-translate-main.git
+git clone --branch experiment/haas-dialogue-silero63 https://github.com/KarimPai/video-translate-main.git
 cd video-translate-main
 uv sync --extra gui --extra diagnostics --extra asr
 ```
@@ -88,7 +88,7 @@ translate_backend = "plamo"
 - Ruby-ASR is a separate Subtitle-only backend: run `uv run python scripts/prepare_ruby_asr.py` to prepare the pinned decoder and matching BF16 projector, then select `ruby-asr` in the GUI or `[models]`. It uses native automatic language detection and does not inject contextual hints; preparation prerequisites and runtime limitations are in [the Ruby-ASR guide](docs/RUBY_ASR.md).
 - Configure `[translate.plamo]` with the desired PLaMo 2B model and compatible llama.cpp runtime. PLaMo 8B uses `[translate.plamo8b]`.
 - Both PLaMo backends use native translation style without a custom style prompt; glossary, context and decoding settings are retained.
-- Hy-MT3 uses Tencent's official English translation template and recommended 1.8B decoding parameters. Put the official GGUF at `models/hy-mt/Hy-MT3-1.8B-Q8_0.gguf` and select `hymt3`; it uses one slot, Flash Attention, and Q8 KV cache. After selecting `hymt3` in `config.toml`, `uv run python -m auto_translate.models` verifies the configured file, checks the Hugging Face cache, and downloads only if needed. Hy-MT2 remains available as `hymt`.
+- Hy-MT3 uses Tencent's official English translation template and sampling parameters with a subtitle-sized default of 512 output tokens (explicit profile settings still win). Put the official GGUF at `models/hy-mt/Hy-MT3-1.8B-Q8_0.gguf` and select `hymt3`; it uses one slot, Flash Attention, and Q8 KV cache. After selecting `hymt3` in `config.toml`, `uv run python -m auto_translate.models` verifies the configured file, checks the Hugging Face cache, and downloads only if needed. Hy-MT2 remains available as `hymt`.
 - Silero VAD runs on CPU by default. Adaptive thresholding is optional; fixed thresholding is the default.
 - `glossary.toml` stores names and terminology. GPU and playback settings can be adjusted in the local configuration.
 
@@ -153,7 +153,7 @@ uv run --locked --group ci python -m compileall -q src tests
 uv run --locked --group ci --extra gui --extra asr python -m pytest -q
 ```
 
-GitHub Actions runs lint and compilation checks, plus CPU test suites on Windows and Ubuntu for pushes and pull requests to `main`. The default pytest suite excludes the two real-model test modules; `tests/conftest.py` also blocks real llama-server process launches unless explicitly enabled.
+GitHub Actions runs lint and compilation checks, plus CPU test suites on Windows and Ubuntu for pushes and pull requests to `main` and `experiment/haas-dialogue-silero63`. The default pytest suite excludes the two real-model test modules; `tests/conftest.py` also blocks real llama-server process launches unless explicitly enabled.
 
 Real-model integration tests are optional and require the appropriate installed models, executables and sufficient GPU memory. Run them intentionally and separately from routine checks:
 
@@ -227,8 +227,23 @@ Local configuration, model files, runtime binaries, virtual environments and log
 From the project directory:
 
 ```powershell
-git pull --ff-only origin main
-uv sync --extra gui --extra diagnostics --extra asr
+git pull --ff-only origin experiment/haas-dialogue-silero63
+uv sync --locked --extra gui --extra diagnostics --extra asr --extra vad
 ```
 
 If local tracked changes prevent a fast-forward update, review or back them up before resetting. Keep your private configuration, model files and runtime binaries.
+
+### Maintenance upgrade (2026-12-02)
+
+The [llama.cpp b12912 release](https://github.com/ggml-org/llama.cpp/releases/tag/b12912) provides Windows x64 CUDA 12 and matching CUDA 12.4 DLL archives. Extract both to a separate `.runtime/llama-b12912-cuda12/` directory, and confirm `llama-server.exe --version` and `--list-devices` before changing `server_path` in `[translate]`, `[asr.qwen3-asr]`, and `[asr.ruby-asr]` where present. Keep the old runtime and existing private settings for rollback. The directory named b12719 may contain a different build (the Ruby guide recorded b12774); the executable version is authoritative. Do not change the pinned Ruby converter, quantizer or model provenance solely because the inference server changes. Test the existing Ruby decoder/projector pair on a short clip before accepting a new server.
+
+To resolve and install the available Python package upgrades on a networked machine, without adding models or globally installing packages:
+
+```powershell
+uv lock --upgrade-package "pyside6==6.12.1" --upgrade-package "ctranslate2==4.9.1" --upgrade-package "huggingface-hub==2.5.0"
+uv sync --locked --group ci --extra gui --extra diagnostics --extra asr --extra vad
+uv run --locked --group ci ruff check src tests
+uv run --locked --group ci --extra gui --extra asr --extra vad python -m pytest -q
+```
+
+Review `uv.lock` and verify the resulting environment before committing any resolver changes. To persist Ruby preparation dependencies in the lock rather than using the isolated overlay in the Ruby guide, run `uv add --optional ruby-prep --no-sync "safetensors==0.8.0" "filelock>=3"` and include `--extra ruby-prep` when synchronizing that environment. There is no need to prepare or redownload an already verified model. The existing pinned yt-dlp, Silero and speech.cpp versions remain unchanged. The new sample GPU reserve settings are opt-in for existing private configurations; check available memory before adopting them.

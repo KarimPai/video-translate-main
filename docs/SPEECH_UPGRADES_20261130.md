@@ -1,7 +1,7 @@
 # Experimental speech upgrades (2026-11-30)
 
-All changes are opt-in. The original Haas and bundled Silero Lite remain the
-defaults. No dependency or lockfile change is required. Do not install torch,
+All speech changes are opt-in. The original Haas and bundled Silero Lite remain the
+defaults. The independent `vad` extra reuses the existing locked ONNX Runtime. Do not install torch,
 torchaudio, GPU ONNX Runtime, or the official Silero Python package.
 
 ## Runtime and checkpoint
@@ -52,11 +52,7 @@ implementation; it cannot recover speech that VAD rejected.
 
 ## Silero 6.3 using existing CPU ONNX Runtime
 
-Check `uv pip show onnxruntime`. The existing Whisper/asr extra already
-includes CPU ONNX Runtime. If it is absent and you do not want Whisper,
-install CPU onnxruntime separately (not the GPU variant); this is a local
-optional dependency, not a change to the project's lockfile. Avoid using
-`uv sync` without accounting for that extra local install.
+Install the independent, locked CPU ONNX Runtime extra with `uv sync --locked --extra gui --extra diagnostics --extra vad` (also include `--extra asr` if using Whisper). The existing Whisper/asr extra also includes CPU ONNX Runtime. Keep the same extras on subsequent syncs; do not install the GPU ONNX Runtime variant.
 
 From the project directory, download the upstream tagged model:
 

@@ -41,6 +41,9 @@ diagnostics = [
 gui = [
     { name = "pyside6" },
 ]
+vad = [
+    { name = "onnxruntime" },
+]
 
 [package.dev-dependencies]
 ci = [
@@ -57,11 +60,12 @@ requires-dist = [
     { name = "huggingface-hub", specifier = ">=0.34.0" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "nvidia-ml-py", marker = "extra == 'diagnostics'", specifier = ">=12.560.30,<14" },
+    { name = "onnxruntime", marker = "extra == 'vad'", specifier = ">=1.32.0,<2" },
     { name = "pyside6", marker = "extra == 'gui'", specifier = ">=6.8,<7" },
     { name = "silero-vad-lite", specifier = ">=0.4.0" },
     { name = "yt-dlp", extras = ["default"], specifier = "==2026.11.23" },
 ]
-provides-extras = ["gui", "diagnostics", "asr"]
+provides-extras = ["gui", "diagnostics", "asr", "vad"]
 
 [package.metadata.requires-dev]
 ci = [

@@ -1,13 +1,15 @@
 """CPU-only regression coverage for the conservative Qwen reliability policy."""
-import time
 import threading
+import time
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 from auto_translate.asr.qwen3_asr import (
-    Qwen3ASR, Qwen3ASRTruncationError, recover_truncated_prefix,
+    Qwen3ASR,
+    Qwen3ASRTruncationError,
+    recover_truncated_prefix,
 )
 from auto_translate.config import AsrConfig, VadConfig, vad_for_qwen_game_audio
 from auto_translate.stream_context import StreamContext, scoped_haas_keywords

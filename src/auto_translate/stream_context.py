@@ -50,8 +50,9 @@ def qwen_stream_vocabulary(context: StreamContext, glossary: Glossary) -> list[s
     Do not infer names from English capitalization or inject ordinary topic
     words, uncertain homophones, or full metadata.
     """
-    from .glossary import AMBIGUOUS, kana_key
     import re
+
+    from .glossary import AMBIGUOUS, kana_key
 
     identities = list(dict.fromkeys(
         name for name in (context.host, *context.cast) if name in glossary.talents

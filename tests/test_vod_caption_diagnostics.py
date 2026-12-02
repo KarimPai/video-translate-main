@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from compare_vod_captions import parse_json3, caption_window, compare
+from compare_vod_captions import caption_window, compare, parse_json3
 
 
 def test_caption_coverage_is_union_and_repeated_text_not_doubled():

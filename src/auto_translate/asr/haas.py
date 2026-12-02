@@ -14,6 +14,7 @@ import time
 import unicodedata
 import wave
 from collections import deque
+from itertools import pairwise
 from pathlib import Path
 
 import httpx
@@ -319,7 +320,7 @@ class HaasASR:
         complete = True
         log.info("Dialogue recovery start: duration=%.2fs vad=%.3f reason=%s parts=%d",
                  duration, vad_confidence, "empty" if empty else "sparse", parts)
-        for left, right in zip(boundaries[:-1], boundaries[1:]):
+        for left, right in pairwise(boundaries):
             if cancelled() or time.monotonic() >= end or generation != self._generation:
                 complete = False
                 break

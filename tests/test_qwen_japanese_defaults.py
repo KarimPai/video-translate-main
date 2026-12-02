@@ -1,13 +1,16 @@
 """Qwen Japanese-first profile, bounded vocabulary and projector isolation."""
-import time
 from pathlib import Path
-from unittest.mock import Mock
 
-import numpy as np
 import pytest
 
 from auto_translate.asr.qwen3_asr import Qwen3ASR
-from auto_translate.config import AsrConfig, Config, VadConfig, get_backend_config, load_config, vad_for_qwen_game_audio
+from auto_translate.config import (
+    AsrConfig,
+    VadConfig,
+    get_backend_config,
+    load_config,
+    vad_for_qwen_game_audio,
+)
 from auto_translate.glossary import Glossary
 from auto_translate.qwen_name_correction import QwenNameCorrection
 from auto_translate.registry import _find_qwen3_asr_mmproj, _qwen3_projector_names

@@ -140,6 +140,7 @@ def test_invalid_dynamic_vad_options_rejected(changes):
 @pytest.mark.parametrize("fallback", [0.0, 12.0])
 def test_dialogue_matches_qwen_vad_except_observability(live, fallback):
     from dataclasses import asdict
+
     from auto_translate.config import vad_for_haas_dialogue, vad_for_source
 
     original = VadConfig(

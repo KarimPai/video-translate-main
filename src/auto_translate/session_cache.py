@@ -18,6 +18,10 @@ from .types import Subtitle
 def same_source_cue(first: Subtitle, second: Subtitle, tolerance_s: float = 0.5) -> bool:
     first_ja = "".join(normalize("NFKC", first.ja).split())
     second_ja = "".join(normalize("NFKC", second.ja).split())
+    # Direct translation has no Japanese transcript: exact audio bounds are
+    # required to establish identity, rather than a fuzzy timestamp match.
+    if not first_ja and not second_ja and first.en and second.en:
+        return first.start_s == second.start_s and first.end_s == second.end_s
     return (
         bool(first_ja)
         and first_ja == second_ja

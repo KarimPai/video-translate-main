@@ -1,13 +1,13 @@
 import queue
 from unittest.mock import Mock
 
-from auto_translate.asr.lfm3_direct import LFM3Direct, PROMPT
+import numpy as np
+
+from auto_translate.asr.lfm3_direct import PROMPT, LFM3Direct
 from auto_translate.config import Config, get_backend_config
 from auto_translate.pipeline import run_asr, run_translate
 from auto_translate.registry import get_default_registry
 from auto_translate.types import Utterance
-
-import numpy as np
 
 
 def test_lfm3_profile_and_registration():

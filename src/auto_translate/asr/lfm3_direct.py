@@ -1,5 +1,9 @@
 """LFM3 speech-to-English adapter using the existing deadline-aware audio HTTP transport."""
-from ..subtitle_clean import has_generation_loop, looks_like_prompt_echo, sanitize_english_output
+from ..subtitle_clean import (
+    has_generation_loop,
+    looks_like_prompt_echo,
+    sanitize_english_output,
+)
 from .qwen3_asr import Qwen3ASR
 
 PROMPT = "Translate the following speech from Japanese to English in text form."

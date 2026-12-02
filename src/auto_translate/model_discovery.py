@@ -188,6 +188,15 @@ def resolve_selected_model_paths(
             resolved["model_path"] = new
             log.info("Resolved Whisper local model: %s", new)
         return resolved
+    if backend_type == "asr" and backend_name == "lfm3-direct":
+        from .lfm3_models import DECODER, PROJECTOR
+        model = _resolve_gguf(resolved.get("model_path") or f"models/lfm3-audio/{DECODER}", root)
+        resolved["model_path"] = model
+        if resolved.get("mmproj_path"):
+            resolved["mmproj_path"] = _relocate_qwen_projector(resolved["mmproj_path"], model, root)
+        elif _gguf_ok(Path(model).with_name(PROJECTOR)):
+            resolved["mmproj_path"] = str(Path(model).with_name(PROJECTOR))
+        return resolved
     if backend_type == "asr" and backend_name == "ruby-asr":
         from .ruby_models import DECODER, PROJECTOR
         model = _resolve_gguf(resolved.get("model_path") or f"models/ruby-asr/{DECODER}", root)

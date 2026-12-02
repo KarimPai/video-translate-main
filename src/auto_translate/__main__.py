@@ -292,6 +292,18 @@ def _main(resources: ExitStack) -> None:
             vad_cfg.max_utterance_s, vad_cfg.dynamic_threshold,
             "on" if vad_cfg.fallback_s > 0 else "off",
         )
+    elif cfg.models.asr_backend == "lfm3-direct":
+        from .config import vad_for_ruby_game_audio
+        cli_vad = set()
+        if args.vad_max_utterance_s is not None:
+            cli_vad.add("max_utterance_s")
+        if args.vad_threshold is not None:
+            cli_vad.add("threshold")
+        vad_cfg = vad_for_ruby_game_audio(
+            vad_cfg, live=bool(source.live), profile={},
+            explicit_keys=set(cfg.vad_explicit_keys), profile_keys=set(), cli_keys=cli_vad,
+        )
+        vad_cfg.fallback_s = 0.0
     elif cfg.models.asr_backend == "ruby-asr":
         from .config import get_backend_config, vad_for_ruby_game_audio
         ruby_vad_profile = get_backend_config(cfg, "asr", "ruby-asr",
@@ -356,7 +368,10 @@ def _main(resources: ExitStack) -> None:
     from .config import get_backend_config, resolve_model_identity
     mt_profile = get_backend_config(cfg, "translate", cfg.models.translate_backend,
                                     explicit_overrides=translate_cli_overrides)
-    budget = GpuBudget(cfg.gpu_budget, device=mt_profile["cuda_device"])
+    direct = cfg.models.asr_backend == "lfm3-direct"
+    budget_profile = (get_backend_config(cfg, "asr", "lfm3-direct",
+                                         explicit_overrides=asr_cli_overrides) if direct else mt_profile)
+    budget = GpuBudget(cfg.gpu_budget, device=budget_profile["cuda_device"])
     resources.callback(budget.close)
     glossary = Glossary.load(Path(cfg.translate.glossary))
     metadata = source.timeline
@@ -385,7 +400,7 @@ def _main(resources: ExitStack) -> None:
     log_inventory()
     # Resolve configured Qwen paths independently so an explicit checkpoint
     # or projector is never silently replaced by model discovery.
-    if asr_backend_name in {"qwen3-asr", "ruby-asr"}:
+    if asr_backend_name in {"qwen3-asr", "ruby-asr", "lfm3-direct"}:
         configured = {key: value for key, value in asr_profile.items()
                       if key not in asr_cli_overrides}
         relocated = resolve_selected_model_paths("asr", asr_backend_name, configured)
@@ -477,19 +492,24 @@ def _main(resources: ExitStack) -> None:
 
     t0 = time.perf_counter()
     check_running()
-    translator = _load_translator(cfg, glossary, stream_context, budget, log, registry,
-                                  translate_cli_overrides if translate_cli_overrides else None)
-    record_event("mt_loaded", backend=cfg.models.translate_backend, gpu=budget.snapshot(),
-                 gpu_layers=getattr(translator, "gpu_layers", None))
-    translator_layers = getattr(translator, "gpu_layers", None)
-    translator_total = getattr(translator, "layer_count", None)
-    layers_str = f"{translator_layers}/{translator_total}" if translator_layers is not None else "N/A"
-    log.info("Translation %s ready at %s GPU layers (%d glossary terms) in %.1fs; GPU free=%s GB",
-             cfg.models.translate_backend, layers_str, len(glossary.terms),
-             time.perf_counter()-t0, budget.free)
-    resources.callback(translator.close)
+    if direct:
+        translator = None
+        layers_str = "N/A"
+        log.info("LFM3 direct speech translation: no separate MT model will be loaded")
+    else:
+        translator = _load_translator(cfg, glossary, stream_context, budget, log, registry,
+                                      translate_cli_overrides if translate_cli_overrides else None)
+        record_event("mt_loaded", backend=cfg.models.translate_backend, gpu=budget.snapshot(),
+                     gpu_layers=getattr(translator, "gpu_layers", None))
+        translator_layers = getattr(translator, "gpu_layers", None)
+        translator_total = getattr(translator, "layer_count", None)
+        layers_str = f"{translator_layers}/{translator_total}" if translator_layers is not None else "N/A"
+        log.info("Translation %s ready at %s GPU layers (%d glossary terms) in %.1fs; GPU free=%s GB",
+                 cfg.models.translate_backend, layers_str, len(glossary.terms),
+                 time.perf_counter()-t0, budget.free)
+        resources.callback(translator.close)
     from .subtitle_clean import subtitle_language_policy
-    resources.enter_context(subtitle_language_policy(not mt_profile["suppress_japanese_in_english"]))
+    resources.enter_context(subtitle_language_policy(False if direct else not mt_profile["suppress_japanese_in_english"]))
     use_mpv = args.mpv or cfg.mpv.enabled
     if use_mpv and not source.live and source.paced:
         from dataclasses import replace as dc_replace
@@ -522,7 +542,7 @@ def _main(resources: ExitStack) -> None:
 
     # Optional, CPU-only spoken-language gate.
     language_filter = None
-    if cfg.language_filter.enabled:
+    if cfg.language_filter.enabled and not direct:
         try:
             from .text_filter import LanguageFilter
             language_filter = LanguageFilter(cfg.language_filter)
@@ -563,12 +583,14 @@ def _main(resources: ExitStack) -> None:
     if budget.pressure_level in ("low", "critical"):
         relieve_pressure()
     asr_name = asr_backend_name
-    source_language = ("native auto-detection" if asr_name == "ruby-asr"
+    source_language = ("direct Japanese-to-English" if direct
+                       else "native auto-detection" if asr_name == "ruby-asr"
                        else "Japanese-first" if asr_name == "qwen3-asr"
                        else "Japanese only")
+    mt_label = "bypassed (direct English)" if direct else f"{cfg.models.translate_backend}, {layers_str} GPU layers"
     print(f"ASR: {asr_name} | {source_language}"
           f" (CPU language filter: {'on' if language_filter else 'off'}) | "
-          f"MT: {cfg.models.translate_backend}, {layers_str} GPU layers", flush=True)
+          f"MT: {mt_label}", flush=True)
     # Apply effective backend profile values to shared config so the pipeline
     # sees backend-specific settings (context_lines, merge_fragments, timeouts, etc.)
     # instead of only common defaults. This preserves the precedence:
@@ -581,6 +603,9 @@ def _main(resources: ExitStack) -> None:
         if key in translate_profile:
             setattr(cfg.translate, key, translate_profile[key])
 
+    if direct:
+        cfg.translate.merge_fragments = False
+        cfg.translate.context_lines = 0
     asr_profile = get_backend_config(cfg, "asr", asr_backend_name,
                                      explicit_overrides=asr_cli_overrides,
                                      selected_backend=asr_backend_name)

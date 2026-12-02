@@ -216,6 +216,7 @@ _INTENTIONAL_ASR_REJECTIONS = frozenset({
     "blocklist", "empty_after_normalization", "implausible_length",
     "implausible_speech_rate", "laughter_only", "no_speech", "not_japanese",
     "phantom_outro", "repeated_character", "repeated_kana_loop", "symbol_noise",
+    "direct_output_rejected",
 })
 
 
@@ -495,6 +496,7 @@ def run_asr(
 
     current_generation = None
     qwen = isinstance(asr, Qwen3ASR)
+    direct = getattr(asr, "direct_english", False) is True
     last_accepted_end_s: float | None = None
     remember = getattr(asr, "remember", None)
     forget = getattr(asr, "forget", None)
@@ -673,7 +675,7 @@ def run_asr(
                 text = asr.transcribe(utt.audio, utt.probe, **request)
                 if cancelled(utt.generation):
                     break
-                if ((isinstance(asr, HaasASR) and getattr(asr.cfg, "haas_dialogue_recovery", False))
+                if not direct and ((isinstance(asr, HaasASR) and getattr(asr.cfg, "haas_dialogue_recovery", False))
                         or (isinstance(asr, Qwen3ASR)
                             and getattr(asr, "_reliable_decode", False))):
                     text = asr.recover_dialogue(
@@ -763,6 +765,25 @@ def run_asr(
                 reason = getattr(asr, "last_rejection", None)
                 if _intentional_asr_rejection(reason):
                     vod_work.resolve(cache_ids, utt.generation)
+            continue
+        if direct:
+            en = sanitize_english_output(text, allow_japanese=False)
+            if not en or has_generation_loop(en) or looks_like_prompt_echo(en):
+                increment_counter("dropped")
+                if vod_work is not None:
+                    vod_work.resolve(cache_ids, utt.generation)
+                continue
+            if cancelled(utt.generation):
+                continue
+            speech_id = (record_speech_cb(utt.start_s, utt.end_s, utt.generation)
+                         if record_speech_cb is not None else None)
+            record_event("direct_translation_complete", generation=utt.generation,
+                         source_start_s=utt.start_s, source_end_s=utt.end_s,
+                         elapsed_s=utt.timings.asr_end - utt.timings.asr_start)
+            update_metrics(stages={"asr_s": utt.timings.asr_end - utt.timings.asr_start})
+            out_q.put(SourceSubtitle(utt.start_s, utt.end_s, "", en, utt.timings,
+                                     generation=utt.generation, speech_start_s=utt.speech_start_s,
+                                     speech_id=speech_id, cache_ids=cache_ids))
             continue
         # Haas can mishear revving engines as repeated "yeah" / イェー.
         # Call a backend-specific evidence gate before names/context/MT; no
@@ -1126,6 +1147,8 @@ def run_translate(
             cleaned = sanitize_english_output(tr.en, normalize_numbers=en_itn)
             if not cleaned:
                 increment_counter("dropped")
+                _finalize_pending_speech(complete_speech_cb, tr.start_s, tr.end_s,
+                                         tr.generation, tr.speech_id)
                 continue
             tr = replace(tr, en=cleaned)
             if useful_context(tr.ja):

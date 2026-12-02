@@ -4,7 +4,7 @@
 # Model selection: choose the ASR and translation backend by name.
 # Available backends are registered in the model registry.
 [models]
-asr_backend = "haas"            # ASR: haas, haas-dialogue, qwen3-asr, ruby-asr, whisper
+asr_backend = "haas"            # ASR: haas, haas-dialogue, qwen3-asr, ruby-asr, whisper, lfm3-direct
 translate_backend = "gemma4"    # Translation: gemma4, plamo, plamo8b, hymt, hymt3
 # translate_backend = "plamo"   # PLaMo 3 Translate 2B (lighter, ~1.8GB VRAM)
 
@@ -282,3 +282,12 @@ enabled = true
 sample_interval_s = 4.0
 max_bytes = 2000000
 backups = 3
+
+# LFM3 Audio 2B: direct Japanese speech to English subtitles. No MT model.
+# Select asr_backend = "lfm3-direct" in [models].
+[asr.lfm3-direct]
+model_path = "models/lfm3-audio/LFM3-Audio-2B-BF16.gguf"
+mmproj_path = "models/lfm3-audio/mmproj-LFM3-Audio-2B-BF16.gguf"
+context_size = 4096
+response_timeout_s = 30.0
+live_response_timeout_s = 20.0

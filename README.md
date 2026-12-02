@@ -247,3 +247,7 @@ uv run --locked --group ci --extra gui --extra asr --extra vad python -m pytest 
 ```
 
 Review `uv.lock` and verify the resulting environment before committing any resolver changes. Ruby preparation dependencies are already declared in the lock; include `--extra ruby-prep` when synchronizing that environment. There is no need to prepare or redownload an already verified model. The existing pinned yt-dlp, Silero and speech.cpp versions remain unchanged. The new sample GPU reserve settings are opt-in for existing private configurations; check available memory before adopting them.
+
+### LFM3 Audio 2B (experimental direct speech translation)
+
+Select `lfm3-direct` in the ASR dropdown. The translation model is bypassed; existing model selections are preserved for other backends. See [LFM3 setup](docs/LFM3_DIRECT.md).

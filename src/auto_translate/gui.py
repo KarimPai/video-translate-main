@@ -519,6 +519,7 @@ class VideoTranslateWindow(QMainWindow):
             # Initialize tracked backends so the first switch saves the previous path
             self._last_asr_backend = asr_backend_name
             self._last_mt_backend = mt_backend_name
+            self._update_direct_controls(asr_backend_name)
             # Connect backend dropdown changes to update model paths
             self.asr_backend.currentIndexChanged.connect(self._on_asr_backend_changed)
             self.mt_backend.currentIndexChanged.connect(self._on_mt_backend_changed)
@@ -578,6 +579,14 @@ class VideoTranslateWindow(QMainWindow):
         # Update tracked backend for next switch and persist the user's choice.
         self._last_asr_backend = new_backend
         self._remember_backend("asr_backend", new_backend)
+        self._update_direct_controls(new_backend)
+
+    def _update_direct_controls(self, backend: str) -> None:
+        direct = backend == "lfm3-direct"
+        for widget in (self.mt_backend, self.mt_model, self.context_lines):
+            widget.setEnabled(not direct)
+        self.mt_backend.setToolTip("Bypassed: LFM3 produces English directly." if direct else
+                                   "Japanese to English translation backend. Select from available models.")
 
     def _set_context_profile(self, cfg, backend: str) -> None:
         profile = get_backend_config(cfg, "translate", backend)

@@ -726,7 +726,7 @@ def load_config(path: Path) -> Config:
     # but [asr] creates data["asr"] with common keys. Extract profiles from subtables.
     asr_profiles = {}
     translate_profiles = {}
-    known_asr_profiles = {"haas", "haas-dialogue", "qwen3-asr", "ruby-asr", "whisper"}
+    known_asr_profiles = {"haas", "haas-dialogue", "qwen3-asr", "ruby-asr", "whisper", "lfm3-direct"}
     known_translate_profiles = {"gemma4", "plamo", "plamo8b", "hymt", "hymt3"}
     
     # Check for top-level keys like "asr.qwen3-asr" (non-standard but possible)
@@ -912,6 +912,13 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
                       qwen_context_bias=False, qwen_reliable_decode=True,
                       qwen_recovery_attempts=1,
                       qwen_token_min=128, qwen_token_max=1024, qwen_tokens_per_second=80.0)
+    if backend_type == "asr" and backend_name == "lfm3-direct":
+        from .lfm3_models import DECODER
+        merged.update(model_path=f"models/lfm3-audio/{DECODER}", language="auto",
+                      context_size=4096, response_timeout_s=30.0,
+                      qwen_context_bias=False, qwen_reliable_decode=True,
+                      qwen_recovery_attempts=0, qwen_cache_prompt=False,
+                      qwen_token_min=128, qwen_token_max=512, qwen_tokens_per_second=32.0)
     # Layer 2: backend-specific profile overrides common
     merged.update(profile)
     # Layer 3: explicit GUI/CLI overrides (highest priority)
@@ -922,7 +929,7 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
             # Remove model_path override for non-selected backends
             scoped_overrides.pop("model_path", None)
             scoped_overrides.pop("mmproj_path", None)
-        if (backend_type == "asr" and backend_name in {"qwen3-asr", "ruby-asr"}
+        if (backend_type == "asr" and backend_name in {"qwen3-asr", "ruby-asr", "lfm3-direct"}
                 and "model_path" in scoped_overrides
                 and scoped_overrides["model_path"] != merged.get("model_path")
                 and "mmproj_path" not in scoped_overrides):

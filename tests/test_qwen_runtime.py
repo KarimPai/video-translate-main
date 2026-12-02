@@ -25,8 +25,8 @@ from auto_translate.types import AudioProgress, Transcript, Utterance
 PCM = np.zeros(16000, dtype=np.float32)
 
 
-def test_llama_server_defaults_use_b12719_cuda12_runtime():
-    expected = ".runtime/llama-b12719-cuda12/llama-server.exe"
+def test_llama_server_defaults_use_b12912_cuda12_runtime():
+    expected = ".runtime/llama-b12912-cuda12/llama-server.exe"
     assert LLAMA_SERVER_PATH == expected
     assert qwen.LLAMA_SERVER_PATH is LLAMA_SERVER_PATH
 
@@ -42,17 +42,44 @@ def completion(text="はい。", *, finish="stop", tokens=None):
 
 
 @pytest.fixture
-def backend(monkeypatch):
+def backend(monkeypatch, request):
     server = Mock(base_url="http://localhost")
     server.client.post.return_value = completion()
     monkeypatch.setattr(qwen, "require_gguf", lambda path, label: Path(path))
     monkeypatch.setattr(qwen, "resolve_executable", Path)
     monkeypatch.setattr(qwen, "detect_device", lambda *args: "CUDA0")
     monkeypatch.setattr(qwen, "LlamaServer", lambda **kwargs: server)
-    asr = qwen.Qwen3ASR(AsrConfig(language="auto", model_path="q.gguf", mmproj_path="mq.gguf"))
+    asr = qwen.Qwen3ASR(AsrConfig(language="auto", model_path="q.gguf", mmproj_path="mq.gguf",
+                                    qwen_reliable_decode=getattr(request, "param", True)))
     server.reset_mock()
     yield asr
     asr.close()
+
+
+@pytest.mark.parametrize(("device", "enabled", "expected"), [
+    ("CUDA0", True, "on"), ("CUDA0", False, "off"), ("none", True, None),
+])
+def test_qwen_single_slot_and_cuda_attention_flags(monkeypatch, device, enabled, expected):
+    server = Mock(base_url="http://localhost")
+    constructor = Mock(return_value=server)
+    monkeypatch.setattr(qwen, "require_gguf", lambda path, label: Path(path))
+    monkeypatch.setattr(qwen, "resolve_executable", Path)
+    monkeypatch.setattr(qwen, "detect_device", lambda *args: device)
+    monkeypatch.setattr(qwen, "LlamaServer", constructor)
+    monkeypatch.setattr(qwen.Qwen3ASR, "_warmup", lambda *args: None)
+    monkeypatch.setattr(qwen, "check_running", lambda: None)
+    asr = qwen.Qwen3ASR(AsrConfig(model_path="q.gguf", mmproj_path="mq.gguf",
+                                   qwen_flash_attention=enabled))
+    try:
+        args = constructor.call_args.kwargs["args"]
+        assert args[args.index("--parallel") + 1] == "1"
+        if expected is None:
+            assert "--flash-attn" not in args
+        else:
+            assert args[args.index("--flash-attn") + 1] == expected
+        assert "--cache-type-k" not in args and "--cache-type-v" not in args
+    finally:
+        asr.close()
 
 
 def start_ingest(asr):
@@ -185,6 +212,7 @@ def test_seek_or_shutdown_wakes_timeout_backoff(backend, shutdown):
     backend.server.reset_for_restart.assert_not_called()
 
 
+@pytest.mark.parametrize("backend", [False, True], indirect=True, ids=["legacy", "reliable"])
 def test_seek_during_first_recovery_window_never_sends_second(backend):
     ingest = start_ingest(backend)
     entered, release = threading.Event(), threading.Event()
@@ -192,7 +220,7 @@ def test_seek_during_first_recovery_window_never_sends_second(backend):
 
     def post(*args, **kwargs):
         if backend.server.client.post.call_count == 1:
-            return completion(finish="length")
+            return completion("これは途中", finish="length")
         entered.set()
         assert release.wait(2)
         return completion()
@@ -268,11 +296,14 @@ def test_malformed_or_ambiguous_reply_rejects_one_cue(backend, bad_response):
     backend.server.reset_for_restart.assert_not_called()
 
 
+@pytest.mark.parametrize("backend", [False, True], indirect=True, ids=["legacy", "reliable"])
 def test_missing_finish_at_token_cap_triggers_bounded_retry(backend):
-    backend.server.client.post.side_effect = [completion(finish=None, tokens=256), completion()]
+    initial = backend._token_budget(PCM) if backend._reliable_decode else 256
+    retry = min(512, max(128, initial * 2)) if backend._reliable_decode else 512
+    backend.server.client.post.side_effect = [completion("これは途中", finish=None, tokens=initial), completion()]
     assert backend.transcribe(PCM) == "はい。"
     assert [call.kwargs["json"]["max_tokens"]
-            for call in backend.server.client.post.call_args_list] == [256, 512]
+            for call in backend.server.client.post.call_args_list] == [initial, retry]
     backend.server.reset_for_restart.assert_not_called()
 
 
@@ -285,12 +316,14 @@ def test_invalid_http_encoding_rejects_only_one_cue(backend):
     backend.server.reset_for_restart.assert_not_called()
 
 
+@pytest.mark.parametrize("backend", [False, True], indirect=True, ids=["legacy", "reliable"])
 def test_second_token_limit_after_restart_skips_only_the_utterance(backend, monkeypatch):
     monkeypatch.setattr(backend, "_wait_retry", Mock())
+    transport_attempts = 2 if backend._reliable_decode else 4
     backend.server.client.post.side_effect = [
-        *[httpx.ConnectError("old child unavailable") for _ in range(4)],
+        *[httpx.ConnectError("old child unavailable") for _ in range(transport_attempts)],
         completion(),  # restart warmup
-        completion(finish="length"), completion(finish="length"),
+        completion("これは途中", finish="length"), completion("これは途中", finish="length"),
         completion(),
     ]
     assert backend.transcribe(PCM) == ""
@@ -298,7 +331,7 @@ def test_second_token_limit_after_restart_skips_only_the_utterance(backend, monk
     assert backend.transcribe(PCM) == "はい。"
     backend.server.reset_for_restart.assert_called_once()
     backend.server.start.assert_called_once()
-    assert backend.server.client.post.call_count == 8
+    assert backend.server.client.post.call_count == transport_attempts + 4
 
 
 def test_repeated_transport_failure_is_bounded_per_utterance(backend, monkeypatch):
@@ -480,6 +513,7 @@ def test_invalid_response_resets_transport_failure_counter(backend, monkeypatch)
     assert backend._transport_failures == 1
 
 
+@pytest.mark.parametrize("backend", [False, True], indirect=True, ids=["legacy", "reliable"])
 def test_token_limit_resets_transport_failure_counter(backend, monkeypatch):
     """A token limit rejection between transport errors should reset the counter."""
     monkeypatch.setattr(backend, "_wait_retry", Mock())
@@ -493,7 +527,7 @@ def test_token_limit_resets_transport_failure_counter(backend, monkeypatch):
     assert backend._transport_failures == 1
 
     # Token limit should reset counter
-    backend.server.client.post.side_effect = lambda *a, **kw: completion(finish="length")
+    backend.server.client.post.side_effect = lambda *a, **kw: completion("これは途中", finish="length")
     assert backend.transcribe(PCM) == ""
     assert backend._transport_failures == 0
     assert backend.last_rejection == "token_limit"
@@ -614,6 +648,7 @@ def test_expired_startup_deadline_still_reaps_owned_child(owned_server):
     assert server.process is None
 
 
+@pytest.mark.parametrize("backend", [False, True], indirect=True, ids=["legacy", "reliable"])
 def test_close_during_reset_never_calls_start(backend, monkeypatch):
     monkeypatch.setattr(backend, "_wait_retry", Mock())
     backend.server.client.post.side_effect = httpx.ConnectError("child unavailable")
@@ -633,7 +668,17 @@ def test_close_during_reset_never_calls_start(backend, monkeypatch):
             release.set()
         assert result.result(timeout=1) == ""
     backend.server.start.assert_not_called()
-    assert backend.server.client.post.call_count == 4
+    assert backend.server.client.post.call_count == (2 if backend._reliable_decode else 4)
+
+
+def test_reliable_token_limit_preserves_complete_prefix_without_retry(backend):
+    assert backend._reliable_decode
+    backend.server.client.post.return_value = completion("はい。次の途中", finish="length")
+    assert backend.transcribe(PCM) == "はい。"
+    assert backend.last_rejection is None
+    assert backend.last_detected_language == "ja"
+    backend.server.client.post.assert_called_once()
+    backend.server.reset_for_restart.assert_not_called()
 
 
 class FakeProcess:
@@ -936,3 +981,42 @@ def test_http_wall_deadline_cuts_off_trickling_reply():
             client.close()
             httpd.shutdown()
             thread.join(timeout=1)
+
+
+def test_forced_japanese_request_with_scoped_vocabulary_and_cache_disabled(backend):
+    backend.cfg.language = "ja"
+    backend.set_context("白上フブキ、宝鐘マリン")
+    backend.server.client.post.return_value = completion("フブキさん。")
+    assert backend.transcribe(PCM) == "フブキさん。"
+    payload = backend.server.client.post.call_args.kwargs["json"]
+    assert [m["role"] for m in payload["messages"]] == ["system", "user", "assistant"]
+    assert payload["messages"][-1]["content"] == "language Japanese<asr_text>"
+    assert payload["cache_prompt"] is False
+
+
+def test_hint_list_echo_requires_unhinted_recovery(backend):
+    backend.cfg.language = "ja"
+    backend.set_context("白上フブキ、宝鐘マリン、兎田ぺこら")
+    backend.server.client.post.side_effect = [
+        completion("白上フブキ、宝鐘マリン、兎田ぺこら。"),
+        completion("病院に行こう。"),
+    ]
+    audio = np.full(5 * len(PCM), .1, dtype=np.float32)
+    assert backend.transcribe(audio) == ""
+    assert backend.last_rejection == "context_echo"
+    assert backend.recover_context_echo(audio, timeout=3) == "病院に行こう。"
+    payload = backend.server.client.post.call_args.kwargs["json"]
+    assert [m["role"] for m in payload["messages"]] == ["user", "assistant"]
+    assert backend.server.client.post.call_count == 2
+
+
+def test_optional_hinted_disagreement_prefers_unhinted_candidate(backend):
+    backend.cfg.language = "ja"
+    backend.cfg.qwen_verify_hints = True
+    backend.set_context("白上フブキ")
+    backend.server.client.post.side_effect = [
+        completion("白上フブキさん。"), completion("フブキさん。"),
+    ]
+    assert backend.transcribe(PCM) == "フブキさん。"
+    assert backend._recovery_used
+    assert backend.server.client.post.call_count == 2

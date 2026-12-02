@@ -13,6 +13,13 @@ _SHRINE = re.compile(r"神社|神主|神職|巫女|お祓い")
 _BUTTON = re.compile(r"ぼたん(?:を|は|が|に)?(?:押|おす|くりっく|連打)|"
                      r"(?:電源|再生|停止|決定|戻る|すたーと|りせっと|[ABXYLR])ぼたん")
 _FESTIVAL = re.compile(r"(?:まつり|祭り)(?:に|へ)(?:行|い[くこ])")
+_BLACKJACK = re.compile(r"ブラックジャック|blackjack", re.IGNORECASE)
+_CARD_SCENE = re.compile(r"カード|ディーラー|ヒット|スタンド|バースト|ダブルダウン|card|dealer", re.IGNORECASE)
+_BET_SCENE = re.compile(r"ギャンブル|カジノ|賭け|掛け金|賭博|ベット|gambl|casino|\bbet\b", re.IGNORECASE)
+_COMBAT_SCENE = re.compile(r"バーストダメージ|スキル|必殺技|攻撃力|クリティカル|ヒットポイント|敵を攻撃")
+_BLACKJACK_TERMS = {"ブラックジャック": "blackjack", "ブロックジャック": "blackjack",
+                    "ヒット": "hit (draw another card)", "スタンド": "stand (stop drawing cards)",
+                    "バースト": "bust (exceed 21)", "バスト": "bust (exceed 21)"}
 _PLANET = re.compile(r"水星の魔女|惑星|太陽系|金星|火星|木星|土星|天王星|海王星|宇宙|ロケット")
 AMBIGUOUS = frozenset({"ぼたん", "みこ", "まつり", "水星"})
 _HONORIFIC = re.compile(r"(?:ちゃん|さん|様|さま)$")
@@ -65,13 +72,15 @@ _PRONOUNS = {"she": "女性", "he": "男性"}
 
 class Glossary:
     def __init__(self, terms: dict[str, str], *, nicknames=None, talent_aliases=None,
-                 talents=None, topics=None, vocabulary=(), active_topics=()) -> None:
+                 talents=None, topics=None, vocabulary=(), active_topics=(),
+                 qwen_name_confusions=None) -> None:
         self.nicknames = dict(nicknames or {})
         self.talent_aliases = dict(talent_aliases or {})
         self.talents = {name: dict(profile) for name, profile in (talents or {}).items()}
         self.topics = dict(topics or {})
         self.vocabulary = tuple(vocabulary)
         self.active_topics = tuple(active_topics)
+        self.qwen_name_confusions = tuple(qwen_name_confusions or ())
         self._base_terms = dict(terms)
         self._english = terms | self.nicknames
         # Every spelling whose English matches a profiled talent identifies that talent.
@@ -114,7 +123,18 @@ class Glossary:
                     or any(not isinstance(word, str) or not word.strip() for word in words)
                     or any(not isinstance(v, str) for v in topic.get("terms", {}).values())):
                 raise ValueError(f"Invalid glossary topic: {name}")
-        return cls(terms, nicknames=nicknames, talent_aliases=aliases, talents=talents, topics=topics)
+        confusions = []
+        for canonical, pairs in data.get("qwen_name_confusions", {}).items():
+            if canonical not in talents or not isinstance(pairs, dict):
+                raise ValueError(f"Invalid Qwen name confusion identity: {canonical}")
+            for bad, good in pairs.items():
+                if (not isinstance(good, str) or bad == good
+                        or not re.fullmatch(r"[ァ-ヶー]{2,24}", bad)
+                        or not re.fullmatch(r"[ァ-ヶー]{2,24}", good)):
+                    raise ValueError(f"Invalid Qwen name confusion: {bad} -> {good}")
+                confusions.append((bad, good, canonical))
+        return cls(terms, nicknames=nicknames, talent_aliases=aliases, talents=talents,
+                   topics=topics, qwen_name_confusions=confusions)
 
     def for_stream(self, metadata_text: str) -> "Glossary":
         """Enable topic vocabulary (e.g. GTA role-play) named in the stream title or tags."""
@@ -136,7 +156,7 @@ class Glossary:
             vocabulary += [word for word in self.topics[name].get("asr", []) if word not in vocabulary]
         return Glossary(terms, nicknames=self.nicknames, talent_aliases=self.talent_aliases,
                         talents=self.talents, topics=self.topics, vocabulary=vocabulary,
-                        active_topics=active)
+                        active_topics=active, qwen_name_confusions=self.qwen_name_confusions)
 
     def talents_in(self, text: str) -> list[str]:
         """Profiled talents named in Japanese or romanized text, by first mention."""
@@ -196,7 +216,20 @@ class Glossary:
         return names
 
     def find(self, ja: str, *, context: str = "") -> list[tuple[str, str]]:
-        return list(self._matches(ja, context))
+        hits = list(self._matches(ja, context))
+        # Translation-only local scene cues; never inject these into ASR hints
+        # or name detection. A GTA stream title by itself is not card evidence.
+        scene = context[-1200:] + "\n" + ja
+        card_context = bool(_BLACKJACK.search(scene) or
+                            (_CARD_SCENE.search(scene) and _BET_SCENE.search(scene)))
+        if not card_context or _COMBAT_SCENE.search(ja):
+            return hits
+        for term, english in _BLACKJACK_TERMS.items():
+            if any(_term_boundary(ja, m.start(), m.end(), term)
+                   for m in re.finditer(re.escape(term) + "(?:" + re.escape(term) + ")*", ja)):
+                hits = [(source, target) for source, target in hits if source != term]
+                hits.append((term, english))
+        return hits
 
     def name_terms(self, ja: str, *, context: str = "") -> list[tuple[str, str]]:
         return [(term, en) for term, en in self._matches(ja, context)

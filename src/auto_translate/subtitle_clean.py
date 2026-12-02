@@ -295,10 +295,16 @@ def has_slash_alternatives(text: str) -> bool:
     return len(matches) > 0
 
 
-def sanitize_english_output(text: str, *, allow_japanese: bool | None = None) -> str:
-    """Shared final boundary for models, history, caches, and all renderers."""
+def sanitize_english_output(text: str, *, allow_japanese: bool | None = None,
+                            normalize_numbers: bool = False) -> str:
+    """Shared final boundary; optional ITN runs only after output validation."""
     value = unmatched_double_quote_cleanup(text)
-    return "" if english_output_issue(value, allow_japanese=allow_japanese) else value
+    if english_output_issue(value, allow_japanese=allow_japanese):
+        return ""
+    if normalize_numbers:
+        from .itn import normalize_english_numbers
+        value = normalize_english_numbers(value)
+    return value
 
 
 def preserved_reaction(text: str, source_ja: str) -> str | None:

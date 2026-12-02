@@ -94,10 +94,14 @@ class VadConfig:
     fallback_min_s: float = 1.5
     fallback_min_db: float = -50.0
     model_dir: str = ""
+    haas_dialogue_sensitive: bool = True  # legacy compatibility; no longer changes VAD
+    log_coverage: bool = False
 
     def __post_init__(self):
         if not 0 <= self.neg_threshold <= self.threshold <= 1 or not 0 <= self.short_reply_probability <= 1:
             raise ValueError("Invalid VAD probability thresholds")
+        if type(self.haas_dialogue_sensitive) is not bool or type(self.log_coverage) is not bool:
+            raise ValueError("VAD profile and coverage switches must be boolean")
         if type(self.dynamic_threshold) is not bool:
             raise ValueError("vad.dynamic_threshold must be boolean")
         if (not math.isfinite(self.dynamic_window_s) or self.dynamic_window_s <= 0
@@ -125,7 +129,7 @@ class VadConfig:
             raise ValueError("SileroVAD must use cpu to preserve GPU memory for the models and playback")
 
 
-LLAMA_SERVER_PATH = ".runtime/llama-b12719-cuda12/llama-server.exe"
+LLAMA_SERVER_PATH = ".runtime/llama-b12912-cuda12/llama-server.exe"
 
 
 @dataclass
@@ -275,6 +279,12 @@ class AsrConfig:
     model_path: str = "haas-ja-v1.0"
     server_path: str = ""
     speech_server_path: str = ""
+    haas_keywords: list[str] = field(default_factory=list)
+    # Explicit verified written=reading pairs, enabled only on matching streams.
+    haas_context_keywords: list[str] = field(default_factory=list)
+    haas_dialogue_recovery: bool = False
+    haas_normalize_audio: bool = True
+    haas_noise_reduction: str = ""  # opt-in RE-USE: near_field or far_field
     mmproj_path: str = ""  # audio projector GGUF for multimodal ASR (e.g. Qwen3-ASR)
     context: str = ""
     max_context_chars: int = 2000
@@ -283,6 +293,39 @@ class AsrConfig:
     # Qwen-only experimental: re-decode two shorter windows after a mechanically
     # invalid Japanese hypothesis; off until verified against real audio.
     recover_rejected_speech: bool = False
+    # Qwen only: conservative post-ASR correction and CUDA attention control.
+    qwen_name_correction: bool = True
+    qwen_flash_attention: bool = True
+    qwen_context_bias: bool = True
+    qwen_cache_prompt: bool = False
+    # Independent live segmentation default for Japanese Qwen playback.
+    qwen_live_max_utterance_s: float = 10.0
+    qwen_vad_threshold: float = 0.28
+    # Optional independent acoustic check of name-biased or forced-JA output.
+    qwen_verify_hints: bool = False
+    # Conservative recovery for token-limit failures; legacy mode remains available.
+    qwen_reliable_decode: bool = True
+    qwen_token_min: int = 96
+    qwen_token_max: int = 256
+    qwen_tokens_per_second: float = 20.0
+    qwen_recovery_attempts: int = 1
+    qwen_recover_empty_short: bool = True
+    # Ruby Subtitle can emit aligned readings in addition to surface text.
+    # These are applied only by the Ruby game-audio VAD profile.
+    ruby_vad_threshold: float = 0.28
+    ruby_vad_exit_threshold: float = 0.16
+    ruby_vad_min_speech_ms: int = 120
+    ruby_vad_min_silence_ms: int = 350
+    ruby_vad_speech_pad_ms: int = 300
+    ruby_vad_soft_cap_s: float = 8.0
+    ruby_vad_hard_cap_s: float = 10.0
+    ruby_vad_dynamic: bool = True
+    ruby_vad_negative_probe: bool = False
+    ruby_vad_live_soft_cap_s: float = 8.0
+    ruby_vad_live_hard_cap_s: float = 10.0
+    # Opt-in only: verify installed server support before setting these.
+    qwen_repeat_penalty: float | None = None
+    qwen_dry_multiplier: float | None = None
     # Qwen3-ASR only: "auto" lets the model detect the spoken language; "ja"
     # prefills Japanese so English game audio can no longer flip a cue to
     # another language (other backends ignore it).
@@ -304,6 +347,21 @@ class AsrConfig:
             raise TypeError("asr.speech_server_path must be a string")
         if self.speech_server_path and not self.speech_server_path.strip():
             raise ValueError("asr.speech_server_path must be a nonempty path or empty")
+        if type(self.haas_dialogue_recovery) is not bool or type(self.haas_normalize_audio) is not bool:
+            raise ValueError("Haas recovery and normalization switches must be boolean")
+        if not isinstance(self.haas_keywords, list) or any(
+            not isinstance(word, str) or not word.strip() or "\n" in word or "\r" in word
+            for word in self.haas_keywords
+        ):
+            raise ValueError("asr.haas_keywords must contain nonempty single-line strings")
+        if (not isinstance(self.haas_context_keywords, list) or any(
+                not isinstance(pair, str) or pair.count("=") != 1
+                or not all(part.strip() for part in pair.split("="))
+                or "\n" in pair or "\r" in pair
+                for pair in self.haas_context_keywords)):
+            raise ValueError("asr.haas_context_keywords requires written=reading pairs")
+        if self.haas_noise_reduction not in ("", "near_field", "far_field"):
+            raise ValueError("asr.haas_noise_reduction must be empty, near_field or far_field")
         if not isinstance(self.mmproj_path, str):
             raise TypeError("asr.mmproj_path must be a string")
         if not isinstance(self.context, str):
@@ -316,6 +374,49 @@ class AsrConfig:
             raise ValueError("asr.context_retry_limit must be 0 or 1")
         if type(self.recover_rejected_speech) is not bool:
             raise ValueError("asr.recover_rejected_speech must be a boolean")
+        if type(self.qwen_name_correction) is not bool or type(self.qwen_flash_attention) is not bool:
+            raise ValueError("Qwen name correction and Flash Attention switches must be boolean")
+        if (type(self.qwen_live_max_utterance_s) not in (int, float)
+                or not 3 <= self.qwen_live_max_utterance_s <= 12):
+            raise ValueError("asr.qwen_live_max_utterance_s must be in 3..12")
+        if (type(self.qwen_vad_threshold) not in (int, float)
+                or not 0 <= self.qwen_vad_threshold <= 1):
+            raise ValueError("asr.qwen_vad_threshold must be in 0..1")
+        for name in ("qwen_context_bias", "qwen_cache_prompt", "qwen_verify_hints"):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"asr.{name} must be boolean")
+        if type(self.qwen_reliable_decode) is not bool or type(self.qwen_recover_empty_short) is not bool:
+            raise ValueError("Qwen recovery switches must be boolean")
+        if (type(self.qwen_token_min) is not int or type(self.qwen_token_max) is not int
+                or not 32 <= self.qwen_token_min <= self.qwen_token_max <= 1024):
+            raise ValueError("ASR token bounds must be integers in 32..1024")
+        if (type(self.qwen_tokens_per_second) not in (int, float)
+                or not 1 <= self.qwen_tokens_per_second <= 128):
+            raise ValueError("ASR tokens per second must be in 1..128")
+        if type(self.qwen_recovery_attempts) is not int or self.qwen_recovery_attempts not in (0, 1):
+            raise ValueError("Qwen recovery attempts must be 0 or 1")
+        if (type(self.ruby_vad_threshold) not in (int, float)
+                or not 0.16 <= self.ruby_vad_threshold <= 1
+                or type(self.ruby_vad_exit_threshold) not in (int, float)
+                or not 0 <= self.ruby_vad_exit_threshold <= self.ruby_vad_threshold):
+            raise ValueError("Ruby VAD thresholds are invalid")
+        for name in ("ruby_vad_min_speech_ms", "ruby_vad_min_silence_ms", "ruby_vad_speech_pad_ms"):
+            if type(getattr(self, name)) is not int or getattr(self, name) < 0:
+                raise ValueError(f"asr.{name} must be a nonnegative integer")
+        for name in ("ruby_vad_soft_cap_s", "ruby_vad_hard_cap_s",
+                     "ruby_vad_live_soft_cap_s", "ruby_vad_live_hard_cap_s"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not math.isfinite(value) or not 3 <= value <= 30:
+                raise ValueError(f"asr.{name} must be finite and in 3..30")
+        if (self.ruby_vad_hard_cap_s < self.ruby_vad_soft_cap_s
+                or self.ruby_vad_live_hard_cap_s < self.ruby_vad_live_soft_cap_s):
+            raise ValueError("Ruby VAD hard caps must not be shorter than their soft caps")
+        if type(self.ruby_vad_dynamic) is not bool or type(self.ruby_vad_negative_probe) is not bool:
+            raise ValueError("Ruby VAD switches must be boolean")
+        for name, low, high in (("qwen_repeat_penalty", 1, 2), ("qwen_dry_multiplier", 0, 2)):
+            value = getattr(self, name)
+            if value is not None and (type(value) not in (int, float) or not low <= value <= high):
+                raise ValueError(f"asr.{name} must be in {low}..{high} or unset")
         if self.language not in ("auto", "ja"):
             raise ValueError("asr.language must be 'auto' or 'ja'")
         if type(self.context_size) is not int or not 1024 <= self.context_size <= 32768:
@@ -451,6 +552,94 @@ def vad_for_haas_game_audio(cfg: VadConfig, *, explicit_threshold: bool | None =
     return replace(cfg, threshold=threshold, fallback_s=0.0)
 
 
+def vad_for_qwen_game_audio(cfg: VadConfig, *, live: bool,
+                            explicit_keys: set[str] | frozenset[str],
+                            live_cap_s: float | None = None,
+                            threshold: float | None = None) -> VadConfig:
+    """Backend live cap and shorter VOD defaults; preserve explicit VOD limits."""
+    if threshold is not None:
+        cfg = replace(cfg, threshold=threshold)
+    if live:
+        if live_cap_s is None:
+            return cfg
+        return replace(cfg, max_utterance_s=live_cap_s,
+                       adaptive_split_s=min(cfg.adaptive_split_s, live_cap_s))
+    updates = {}
+    if "max_utterance_s" not in explicit_keys:
+        updates["max_utterance_s"] = min(cfg.max_utterance_s, 12.0)
+    if "max_split_extension_s" not in explicit_keys:
+        updates["max_split_extension_s"] = min(cfg.max_split_extension_s, 2.0)
+    return replace(cfg, **updates)
+
+
+def vad_for_ruby_game_audio(
+    cfg: VadConfig,
+    *,
+    live: bool,
+    profile: dict,
+    explicit_keys: set[str] | frozenset[str],
+    profile_keys: set[str] | frozenset[str],
+    cli_keys: set[str] | frozenset[str] = frozenset(),
+) -> VadConfig:
+    """Apply Ruby's independent VAD defaults without changing other profiles."""
+    if live:
+        soft_default, hard_default = 8.0, 10.0
+        soft_field, hard_field = "ruby_vad_live_soft_cap_s", "ruby_vad_live_hard_cap_s"
+        common_soft, common_hard = "live_max_utterance_s", "live_max_split_extension_s"
+    else:
+        soft_default, hard_default = 8.0, 10.0
+        soft_field, hard_field = "ruby_vad_soft_cap_s", "ruby_vad_hard_cap_s"
+        common_soft, common_hard = "max_utterance_s", "max_split_extension_s"
+
+    defaults = {
+        "threshold": ("ruby_vad_threshold", 0.28),
+        "neg_threshold": ("ruby_vad_exit_threshold", 0.16),
+        "min_speech_ms": ("ruby_vad_min_speech_ms", 120),
+        "min_silence_ms": ("ruby_vad_min_silence_ms", 350),
+        "speech_pad_ms": ("ruby_vad_speech_pad_ms", 300),
+        "dynamic_threshold": ("ruby_vad_dynamic", True),
+    }
+    updates = {}
+    for field_name, (profile_field, default) in defaults.items():
+        if field_name in cli_keys:
+            continue
+        if profile_field in profile_keys:
+            updates[field_name] = profile[profile_field]
+        elif field_name not in explicit_keys or (
+            field_name == "min_silence_ms" and cfg.min_silence_ms == VadConfig().min_silence_ms
+        ):
+            updates[field_name] = default
+
+    # Legacy shared defaults are not intentional Ruby tuning. Preserve custom
+    # shared values unless a more specific Ruby profile overrides them.
+    legacy = VadConfig()
+    legacy_soft = getattr(legacy, common_soft)
+    legacy_extension = getattr(legacy, common_hard)
+    if "max_utterance_s" not in cli_keys and (
+        soft_field in profile_keys or common_soft not in explicit_keys
+        or cfg.max_utterance_s == legacy_soft
+    ):
+        updates["max_utterance_s"] = profile.get(soft_field, soft_default)
+    if "max_utterance_s" not in cli_keys and (
+        hard_field in profile_keys or soft_field in profile_keys
+        or common_hard not in explicit_keys
+        or cfg.max_split_extension_s == legacy_extension
+    ):
+        soft_cap = updates.get("max_utterance_s", cfg.max_utterance_s)
+        hard_cap = profile.get(hard_field, hard_default)
+        updates["max_split_extension_s"] = max(0.0, hard_cap - soft_cap)
+    if "ruby_vad_negative_probe" in profile_keys or "fallback_s" not in explicit_keys:
+        negative_probe = (profile.get("ruby_vad_negative_probe", False)
+                          if "ruby_vad_negative_probe" in profile_keys else False)
+        updates["fallback_s"] = cfg.fallback_s if negative_probe else 0.0
+    return replace(cfg, **updates)
+
+
+def vad_for_haas_dialogue(cfg: VadConfig) -> VadConfig:
+    """Use the same VAD settings as Qwen; enable observation-only diagnostics."""
+    return replace(cfg, log_coverage=True)
+
+
 def vad_for_source(cfg: VadConfig, *, live: bool) -> VadConfig:
     """Use long, context-rich VOD chunks; bound live chunks for subtitle sync."""
     if not live:
@@ -461,6 +650,19 @@ def vad_for_source(cfg: VadConfig, *, live: bool) -> VadConfig:
         adaptive_split_s=min(cfg.live_adaptive_split_s, cfg.live_max_utterance_s),
         max_split_extension_s=cfg.live_max_split_extension_s,
     )
+
+
+@dataclass
+class ItnConfig:
+    """Shared, deterministic numeric formatting for the subtitle pipeline."""
+
+    enabled: bool = True
+    japanese: bool = True
+    english: bool = True
+
+    def __post_init__(self):
+        if any(type(value) is not bool for value in (self.enabled, self.japanese, self.english)):
+            raise ValueError("ITN settings must be boolean")
 
 
 @dataclass
@@ -483,6 +685,7 @@ class Config:
     translate_profiles: dict[str, dict] = field(default_factory=dict)
     stats_interval_s: float = 30.0
     vad_explicit_keys: frozenset[str] = field(default_factory=frozenset)
+    itn: ItnConfig = field(default_factory=ItnConfig)
 
     def __post_init__(self):
         if (isinstance(self.stats_interval_s, bool)
@@ -508,7 +711,7 @@ def load_config(path: Path) -> Config:
     known_sections = {section.name for section in fields(Config)}
     table_sections = {
         "models", "diagnostics", "language_filter", "name_fusion", "gpu_budget",
-        "ingest", "vad", "asr", "translate", "output", "mpv",
+        "ingest", "vad", "asr", "translate", "output", "mpv", "itn",
     }
     for key, value in data.items():
         if (key in table_sections or key.startswith(("asr.", "translate."))) and not isinstance(value, dict):
@@ -523,7 +726,7 @@ def load_config(path: Path) -> Config:
     # but [asr] creates data["asr"] with common keys. Extract profiles from subtables.
     asr_profiles = {}
     translate_profiles = {}
-    known_asr_profiles = {"haas", "qwen3-asr", "whisper"}
+    known_asr_profiles = {"haas", "haas-dialogue", "qwen3-asr", "ruby-asr", "whisper"}
     known_translate_profiles = {"gemma4", "plamo", "plamo8b", "hymt", "hymt3"}
     
     # Check for top-level keys like "asr.qwen3-asr" (non-standard but possible)
@@ -571,6 +774,7 @@ def load_config(path: Path) -> Config:
         diagnostics=DiagnosticsConfig(**data.get("diagnostics", {})),
         language_filter=LanguageFilterConfig(**data.get("language_filter", {})),
         name_fusion=NameFusionConfig(**data.get("name_fusion", {})),
+        itn=ItnConfig(**data.get("itn", {})),
         gpu_budget=GpuBudgetConfig(**data.get("gpu_budget", {})),
         ingest=IngestConfig(**data.get("ingest", {})),
         vad=VadConfig(**data.get("vad", {})),
@@ -597,12 +801,13 @@ _MODEL_IDENTITY_TRANSLATE = {"model_path"}
 # Gemma4 is the default translation; its model identity may be used by gemma4 only.
 # Qwen3-ASR, Whisper, PLaMo, Hy-MT2, and Hy-MT3 must never inherit another backend's model.
 _DEFAULT_ASR_BACKEND = "haas"
+HAAS_DIALOGUE_MODEL_PATH = "models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf"
 _DEFAULT_TRANSLATE_BACKEND = "gemma4"
 _HYMT3_TRANSLATE_DEFAULTS = {
     "model_path": "models/hy-mt/Hy-MT3-1.8B-Q8_0.gguf",
     "context_size": 8192,
     "parallel_slots": 1,
-    "max_tokens": 4096,
+    "max_tokens": 512,  # Subtitle-sized initial cap; existing bounded retry can expand it.
     "temperature": 0.7,
     "top_p": 0.6,
     "top_k": 20,
@@ -679,13 +884,34 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
             # Not the default backend — remove incompatible identity from common
             merged.pop(field_name, None)
 
-    # Apply Tencent's documented 1.8B/7B inference settings as Hy-MT3 defaults.
+    if backend_type == "asr" and backend_name == "haas-dialogue":
+        # Share the Haas runtime settings, but never its checkpoint identity.
+        original_profile = cfg.asr_profiles.get("haas", {})
+        for key in ("speech_server_path", "server_path", "cuda_device", "threads"):
+            if key in original_profile:
+                merged[key] = original_profile[key]
+        merged["model_path"] = HAAS_DIALOGUE_MODEL_PATH
+        merged["haas_dialogue_recovery"] = True
+
+    # Apply Tencent's sampling settings with a shorter subtitle output budget.
     # A backend profile can override these, and explicit CLI overrides still win.
     if backend_type == "translate" and backend_name == "hymt3":
         for field_name, default in _HYMT3_TRANSLATE_DEFAULTS.items():
             if field_name not in profile:
                 merged[field_name] = default
 
+    # Qwen is Japanese-first. A shared [asr] language="auto" from an older
+    # config must not silently disable its backend-specific default.
+    # Explicit Qwen profile or CLI choices still take precedence.
+    if backend_type == "asr" and backend_name == "qwen3-asr":
+        merged["language"] = "ja"
+    if backend_type == "asr" and backend_name == "ruby-asr":
+        from .ruby_models import DECODER
+        merged.update(model_path=f"models/ruby-asr/{DECODER}", language="auto",
+                      context_size=4096, response_timeout_s=30.0,
+                      qwen_context_bias=False, qwen_reliable_decode=True,
+                      qwen_recovery_attempts=1,
+                      qwen_token_min=128, qwen_token_max=1024, qwen_tokens_per_second=80.0)
     # Layer 2: backend-specific profile overrides common
     merged.update(profile)
     # Layer 3: explicit GUI/CLI overrides (highest priority)
@@ -696,7 +922,7 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
             # Remove model_path override for non-selected backends
             scoped_overrides.pop("model_path", None)
             scoped_overrides.pop("mmproj_path", None)
-        if (backend_type == "asr" and backend_name == "qwen3-asr"
+        if (backend_type == "asr" and backend_name in {"qwen3-asr", "ruby-asr"}
                 and "model_path" in scoped_overrides
                 and scoped_overrides["model_path"] != merged.get("model_path")
                 and "mmproj_path" not in scoped_overrides):

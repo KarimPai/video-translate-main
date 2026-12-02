@@ -43,6 +43,69 @@ class StreamContext:
         return "\n".join(part for part in (self.title, self.channel, self.host, *self.cast) if part)
 
 
+def qwen_stream_vocabulary(context: StreamContext, glossary: Glossary) -> list[str]:
+    """Names-only Qwen bias, separate from the translation/topic glossary.
+
+    Prefer the profiled host and cast, with at most one safe alias per talent.
+    Do not infer names from English capitalization or inject ordinary topic
+    words, uncertain homophones, or full metadata.
+    """
+    import re
+
+    from .glossary import AMBIGUOUS, kana_key
+
+    identities = list(dict.fromkeys(
+        name for name in (context.host, *context.cast) if name in glossary.talents
+    ))
+    selected: list[str] = []
+    seen: set[str] = set()
+
+    def add(term: str) -> None:
+        key = kana_key(term)
+        if (len(selected) < 8 and term and key not in seen and key not in AMBIGUOUS
+                and term != "船長" and len(term) <= 32
+                and len(", ".join([*selected, term])) <= 220):
+            selected.append(term)
+            seen.add(key)
+
+    # Reserve room for canonical identities before optional aliases.
+    for name in identities:
+        add(name)
+    for name in identities:
+        for alias, identity in glossary.talent_aliases.items():
+            if (identity != name or kana_key(alias) in AMBIGUOUS
+                    or alias == "船長" or len(alias) < 3
+                    or re.search(r"(?:ちゃん|さん|様|さま|先輩|せんぱい|くん|君)$", alias)):
+                continue
+            before = len(selected)
+            add(alias)
+            if len(selected) > before:
+                break
+    return selected
+
+
+def scoped_haas_keywords(context: StreamContext, pairs: list[str],
+                         limit: int = 6) -> list[str]:
+    """Select verified pairs only; never infer Japanese readings from metadata."""
+    if limit <= 0:
+        return []
+    source = context.recognition_text().casefold()
+    selected = []
+    seen = set()
+    for pair in pairs:
+        written, sep, reading = pair.partition("=")
+        written, reading = written.strip(), reading.strip()
+        if not sep or not written or not reading or written.casefold() not in source:
+            continue
+        key = written.casefold()
+        if key not in seen:
+            selected.append(f"{written}={reading}")
+            seen.add(key)
+        if len(selected) >= limit:
+            break
+    return selected
+
+
 def describe_stream(metadata: dict[str, Any] | None, glossary: Glossary | None = None) -> StreamContext:
     meta = metadata or {}
     title = " ".join(str(meta.get("title") or "").split())[:160]

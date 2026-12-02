@@ -49,8 +49,9 @@ def _main(resources: ExitStack) -> None:
                         help="VOD stress-test override for VAD soft segment length; preserves config.toml")
     parser.add_argument("--vad-threshold", type=float, metavar="PROBABILITY",
                         help="benchmark-only VAD onset threshold override; preserves config.toml")
+    parser.add_argument("--asr-language", choices=("ja", "auto"), help="Qwen recognition language (default: forced Japanese)")
     parser.add_argument("--asr-model", type=Path, help="ASR model path")
-    parser.add_argument("--asr-mmproj", type=Path, help="Qwen3-ASR audio projector path")
+    parser.add_argument("--asr-mmproj", type=Path, help="Matching Qwen or Ruby audio projector GGUF")
     parser.add_argument("--speech-server", type=Path, help="speech.cpp executable path")
     parser.add_argument("--mt-model", type=Path, help="Translation GGUF model")
     parser.add_argument("--llama-server", type=Path, help="llama.cpp llama-server executable (CUDA)")
@@ -75,7 +76,7 @@ def _main(resources: ExitStack) -> None:
     parser.add_argument("--list-models", action="store_true",
                         help="List locally installed compatible GGUF and Whisper CT2 models")
     parser.add_argument("--asr-backend", type=str,
-                        help="ASR backend name (e.g. haas, qwen3-asr)")
+                        help="ASR backend name (e.g. haas, qwen3-asr, ruby-asr)")
     parser.add_argument("--translate-backend", type=str,
                         help="Translation backend name (e.g. gemma4, plamo, hymt, hymt3)")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -190,6 +191,7 @@ def _main(resources: ExitStack) -> None:
     asr_cli_overrides = {}
     translate_cli_overrides = {}
     for option, section, field_name, override_dict in (
+        ("asr_language", cfg.asr, "language", asr_cli_overrides),
         ("asr_model", cfg.asr, "model_path", asr_cli_overrides),
         ("asr_mmproj", cfg.asr, "mmproj_path", asr_cli_overrides),
         ("speech_server", cfg.asr, "speech_server_path", asr_cli_overrides),
@@ -277,7 +279,45 @@ def _main(resources: ExitStack) -> None:
     check_running()
     vad_backend_name = cfg.models.vad_backend
     vad_cfg = vad_for_source(cfg.vad, live=bool(source.live))
-    if cfg.models.asr_backend == "haas":
+    if cfg.models.asr_backend == "haas-dialogue":
+        from .config import vad_for_haas_dialogue
+        vad_cfg = vad_for_haas_dialogue(vad_cfg)
+        log.info(
+            "Haas Dialogue VAD: shared Qwen settings model=%s onset=%.2f exit=%.2f "
+            "min_speech=%dms min_silence=%dms smoothing=%d cap=%.1fs "
+            "dynamic=%s VAD-negative probing=%s",
+            vad_cfg.model_dir or "Lite bundled",
+            vad_cfg.threshold, vad_cfg.neg_threshold, vad_cfg.min_speech_ms,
+            vad_cfg.min_silence_ms, vad_cfg.prob_smooth_frames,
+            vad_cfg.max_utterance_s, vad_cfg.dynamic_threshold,
+            "on" if vad_cfg.fallback_s > 0 else "off",
+        )
+    elif cfg.models.asr_backend == "ruby-asr":
+        from .config import get_backend_config, vad_for_ruby_game_audio
+        ruby_vad_profile = get_backend_config(cfg, "asr", "ruby-asr",
+                                              explicit_overrides=asr_cli_overrides)
+        explicit_vad = set(cfg.vad_explicit_keys)
+        cli_vad = set()
+        if args.vad_max_utterance_s is not None:
+            cli_vad.add("max_utterance_s")
+        if args.vad_threshold is not None:
+            cli_vad.add("threshold")
+        vad_cfg = vad_for_ruby_game_audio(
+            vad_cfg, live=bool(source.live), profile=ruby_vad_profile,
+            explicit_keys=explicit_vad,
+            profile_keys=set(cfg.asr_profiles.get("ruby-asr", {})), cli_keys=cli_vad,
+        )
+    elif cfg.models.asr_backend == "qwen3-asr":
+        from .config import get_backend_config, vad_for_qwen_game_audio
+        qwen_vad_profile = get_backend_config(cfg, "asr", cfg.models.asr_backend,
+                                              explicit_overrides=asr_cli_overrides)
+        vad_cfg = vad_for_qwen_game_audio(
+            vad_cfg, live=bool(source.live), explicit_keys=(cfg.vad_explicit_keys | (
+                {"max_utterance_s"} if args.vad_max_utterance_s is not None else set())),
+            live_cap_s=qwen_vad_profile["qwen_live_max_utterance_s"],
+            threshold=(args.vad_threshold if args.vad_threshold is not None
+                       else qwen_vad_profile["qwen_vad_threshold"]))
+    elif cfg.models.asr_backend == "haas":
         from .config import vad_for_haas_game_audio
         original_threshold = vad_cfg.threshold
         vad_cfg = vad_for_haas_game_audio(
@@ -294,6 +334,13 @@ def _main(resources: ExitStack) -> None:
         # but do not generate speculative VAD-negative probes for Whisper.
         vad_cfg.fallback_s = 0.0
         log.info("Whisper anti-hallucination: VAD-negative probing disabled")
+    log.info("Effective VAD: ASR=%s threshold=%.3f exit=%.3f min_speech=%dms "
+             "min_silence=%dms padding=%dms soft_cap=%.1fs hard_cap=%.1fs "
+             "dynamic=%s negative_probe=%s explicit=%s",
+             cfg.models.asr_backend, vad_cfg.threshold, vad_cfg.neg_threshold,
+             vad_cfg.min_speech_ms, vad_cfg.min_silence_ms, vad_cfg.speech_pad_ms,
+             vad_cfg.max_utterance_s, vad_cfg.max_utterance_s + vad_cfg.max_split_extension_s,
+             vad_cfg.dynamic_threshold, vad_cfg.fallback_s > 0, sorted(cfg.vad_explicit_keys))
     registry = get_default_registry()
     try:
         # Pass the complete VadConfig so all user-configured settings are
@@ -338,12 +385,19 @@ def _main(resources: ExitStack) -> None:
     log_inventory()
     # Resolve configured Qwen paths independently so an explicit checkpoint
     # or projector is never silently replaced by model discovery.
-    if asr_backend_name == "qwen3-asr":
+    if asr_backend_name in {"qwen3-asr", "ruby-asr"}:
         configured = {key: value for key, value in asr_profile.items()
                       if key not in asr_cli_overrides}
-        asr_profile.update(resolve_selected_model_paths("asr", asr_backend_name, configured))
+        relocated = resolve_selected_model_paths("asr", asr_backend_name, configured)
+        asr_profile.update({key: relocated[key] for key in configured})
     elif "model_path" not in asr_cli_overrides:
         asr_profile = resolve_selected_model_paths("asr", asr_backend_name, asr_profile)
+    if asr_backend_name in {"haas", "haas-dialogue"}:
+        from .stream_context import scoped_haas_keywords
+        scoped = scoped_haas_keywords(stream_context, asr_profile.get("haas_context_keywords", []))
+        manual = asr_profile.get("haas_keywords", [])
+        asr_profile["haas_keywords"] = list(dict.fromkeys([*manual, *scoped]))
+        log.info("Haas keyword selection: manual=%d stream=%d", len(manual), len(scoped))
     # Derive timeout from the already-merged profile (backend-specific values
     # take precedence over common config). For live mode, use the shorter
     # live_response_timeout_s; for VOD, use response_timeout_s.
@@ -362,6 +416,10 @@ def _main(resources: ExitStack) -> None:
     if asr_backend_name == "whisper":
         from .asr.whisper_turbo import WhisperError
         expected_asr_errors += (WhisperError,)
+    elif asr_backend_name in {"haas", "haas-dialogue"}:
+        from .asr.haas import HaasError
+        from .speech_server import SpeechServerError
+        expected_asr_errors += (HaasError, SpeechServerError)
     try:
         asr = registry.create_backend("asr", asr_backend_name, asr_profile,
                                       context=stream_context.recognition_text(),
@@ -373,6 +431,17 @@ def _main(resources: ExitStack) -> None:
         print(f"Error: ASR backend '{asr_backend_name}' cannot start: {exc}", file=sys.stderr)
         sys.exit(1)
     resources.callback(asr.close)
+    if asr_backend_name == "ruby-asr" and asr.cfg.qwen_context_bias:
+        from .stream_context import qwen_stream_vocabulary
+        asr.set_vocabulary_hint(", ".join(qwen_stream_vocabulary(stream_context, glossary)))
+    if asr_backend_name == "qwen3-asr":
+        from .stream_context import qwen_stream_vocabulary
+        asr.set_context("、".join(qwen_stream_vocabulary(stream_context, glossary)))
+        log.info("Qwen effective language=%s scoped vocabulary=%d cache_prompt=%s",
+                 asr.cfg.language, len(asr._vocabulary_hint.split(", ")) if asr._vocabulary_hint else 0,
+                 asr.cfg.qwen_cache_prompt)
+        log.info("Qwen name-only recognition hints: %s",
+                 asr._vocabulary_hint or "(none)")
 
     # Optional OverlaySubs-style fusion: Whisper alone supports safe, bounded
     # initial_prompt updates. Keep the regular stream metadata and glossary
@@ -396,6 +465,11 @@ def _main(resources: ExitStack) -> None:
         else:
             log.info("Name fusion ASR hints unavailable for %s; "
                      "retaining normal translation glossary", asr_backend_name)
+    qwen_name_correction = None
+    if asr_backend_name in {"qwen3-asr", "ruby-asr"} and asr.cfg.qwen_name_correction:
+        from .qwen_name_correction import QwenNameCorrection
+        qwen_name_correction = QwenNameCorrection(glossary, stream_context)
+        log.info("%s reading-aware post-ASR name correction enabled", asr_backend_name)
     budget.refresh()
     record_event("asr_loaded", backend=asr_backend_name, gpu=budget.snapshot())
     log.info("ASR %s ready in %.1fs (effective timeout %.1fs); measured GPU free=%s GB",
@@ -489,8 +563,11 @@ def _main(resources: ExitStack) -> None:
     if budget.pressure_level in ("low", "critical"):
         relieve_pressure()
     asr_name = asr_backend_name
-    print(f"ASR: {asr_name} | "
-          f"Japanese only (CPU language filter: {'on' if language_filter else 'off'}) | "
+    source_language = ("native auto-detection" if asr_name == "ruby-asr"
+                       else "Japanese-first" if asr_name == "qwen3-asr"
+                       else "Japanese only")
+    print(f"ASR: {asr_name} | {source_language}"
+          f" (CPU language filter: {'on' if language_filter else 'off'}) | "
           f"MT: {cfg.models.translate_backend}, {layers_str} GPU layers", flush=True)
     # Apply effective backend profile values to shared config so the pipeline
     # sees backend-specific settings (context_lines, merge_fragments, timeouts, etc.)
@@ -527,6 +604,7 @@ def _main(resources: ExitStack) -> None:
             language_filter=language_filter,
             diagnostics=diagnostics if cfg.diagnostics.enabled else None,
             name_fusion=name_fusion,
+            qwen_name_correction=qwen_name_correction,
         )
     finally:
         budget.close()

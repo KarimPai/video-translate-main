@@ -25,13 +25,13 @@ def test_plamo_native_style_preserves_translation_settings(backend):
     TranslateConfig(**effective)
 
 
-def test_hymt3_uses_official_inference_profile_without_inheriting_gemma_model():
+def test_hymt3_uses_subtitle_inference_profile_without_inheriting_gemma_model():
     effective = get_backend_config(Config(), "translate", "hymt3")
 
     assert effective["model_path"] == "models/hy-mt/Hy-MT3-1.8B-Q8_0.gguf"
     assert effective["context_size"] == 8192
     assert effective["parallel_slots"] == 1
-    assert effective["max_tokens"] == 4096
+    assert effective["max_tokens"] == 512
     assert effective["temperature"] == 0.7
     assert effective["top_p"] == 0.6
     assert effective["top_k"] == 20

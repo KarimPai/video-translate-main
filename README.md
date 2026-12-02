@@ -4,7 +4,7 @@ Windows-oriented local video translation project with **interchangeable speech r
 
 [![CI](https://github.com/KarimPai/video-translate-main/actions/workflows/universal-checks.yml/badge.svg?branch=main)](https://github.com/KarimPai/video-translate-main/actions/workflows/universal-checks.yml)
 
-The `main` branch is the active implementation. Models run locally; YouTube playback requires network access.
+The `main` branch includes Ruby-ASR and the optional speech upgrades. Models run locally; YouTube playback requires network access.
 
 ## Features
 
@@ -21,7 +21,9 @@ The `main` branch is the active implementation. Models run locally; YouTube play
 | Type | Backend ID | Model / runtime |
 | --- | --- | --- |
 | ASR | `haas` (default) | Haas-ja-v1.0 / speech.cpp (Vulkan) |
+| ASR | `haas-dialogue` | DeNA Haas Dialogue / speech.cpp (experimental local GGUF) |
 | ASR | `qwen3-asr` | Qwen3-ASR 1.7B / llama.cpp (CUDA), matching audio projector required |
+| ASR | `ruby-asr` | Ruby-ASR 1.7B Subtitle / llama.cpp (CUDA), matching BF16 audio projector required |
 | ASR | `whisper` | Whisper Large-v3 Turbo / faster-whisper |
 | Translation | `gemma4` (default) | Gemma 4 E4B / llama.cpp |
 | Translation | `plamo` | PLaMo 3 Translate 2B / llama.cpp |
@@ -41,7 +43,7 @@ This is a single-ASR pipeline: choosing one backend does not automatically run a
 
 ## Requirements
 
-- **Python 3.12+** and [uv](https://docs.astral.sh/uv/).
+- **Python 3.12+** and [uv](https://docs.astral.sh/uv/). Install `--extra vad` for external CPU Silero ONNX without Whisper.
 - **Windows** for the bundled Qt/MPV embedding and process-management implementation.
 - [FFmpeg](https://ffmpeg.org/) and [MPV](https://mpv.io/) available to the application; yt-dlp is installed in the project environment with its default EJS support.
 - [Deno](https://deno.com/) `2.3+` available on `PATH` for YouTube extraction and MPV playback.
@@ -65,10 +67,12 @@ Before launching:
 
 1. If you do not already have a local configuration, run `Copy-Item config.example.toml config.toml` in PowerShell (the GUI also creates it if absent). Set model and runtime paths for your machine. Keep `config.toml` private and untracked; do not overwrite your existing settings during updates.
 2. Supply the Haas model and compatible speech.cpp executable if using the default ASR backend.
-3. For GGUF backends, extract the official [llama.cpp b12719 Windows x64 CUDA 12.4 binary](https://github.com/ggml-org/llama.cpp/releases/download/b12719/llama-b12719-bin-win-cuda-12.4-x64.zip) and its matching [CUDA runtime DLL archive](https://github.com/ggml-org/llama.cpp/releases/download/b12719/cudart-llama-bin-win-cuda-12.4-x64.zip) into `.runtime/llama-b12719-cuda12/`; keep the DLLs beside `llama-server.exe`. This is the configured default. Preserve older versioned runtime folders for rollback by changing `server_path` in `config.toml`.
+3. For GGUF backends, extract the official [llama.cpp b12912 Windows x64 CUDA 12.4 binary](https://github.com/ggml-org/llama.cpp/releases/download/b12912/llama-b12912-bin-win-cuda-12.4-x64.zip) and its matching [CUDA runtime DLL archive](https://github.com/ggml-org/llama.cpp/releases/download/b12912/cudart-llama-bin-win-cuda-12.4-x64.zip) into `.runtime/llama-b12912-cuda12/`; keep the DLLs beside `llama-server.exe`. This is the configured default. Preserve older versioned runtime folders for rollback by changing `server_path` in `config.toml`.
 4. Confirm that FFmpeg and MPV are available, and Deno `2.3+` is on `PATH`. `uv sync` installs the project-managed yt-dlp executable and compatible `yt-dlp-ejs` package used by both extraction and MPV's YouTube hook.
 
 ## Configuration
+
+Experimental Haas checkpoint, keyword, speech enhancement and lightweight Silero ONNX options: [upgrade guide](docs/SPEECH_UPGRADES_20261130.md). Existing defaults are unchanged.
 
 Use [`config.example.toml`](config.example.toml) as the reference for supported settings. Backend-specific overrides belong under `[asr.<backend>]` and `[translate.<backend>]`.
 
@@ -81,9 +85,10 @@ translate_backend = "plamo"
 ```
 
 - Configure `[asr.qwen3-asr]` with a compatible GGUF model, its matching `mmproj_path`, and server executable. If multiple checkpoints exist, explicitly select the matching model/projector pair. Japanese decoding (`language = "ja"`) is the default; set `language = "auto"` for automatic detection if English dialogue or game audio produces false Japanese text.
+- Ruby-ASR is a separate Subtitle-only backend: run `uv run python scripts/prepare_ruby_asr.py` to prepare the pinned decoder and matching BF16 projector, then select `ruby-asr` in the GUI or `[models]`. It uses native automatic language detection and does not inject contextual hints; preparation prerequisites and runtime limitations are in [the Ruby-ASR guide](docs/RUBY_ASR.md).
 - Configure `[translate.plamo]` with the desired PLaMo 2B model and compatible llama.cpp runtime. PLaMo 8B uses `[translate.plamo8b]`.
 - Both PLaMo backends use native translation style without a custom style prompt; glossary, context and decoding settings are retained.
-- Hy-MT3 uses Tencent's official English translation template and recommended 1.8B decoding parameters. Put the official GGUF at `models/hy-mt/Hy-MT3-1.8B-Q8_0.gguf` and select `hymt3`; it uses one slot, Flash Attention, and Q8 KV cache. After selecting `hymt3` in `config.toml`, `uv run python -m auto_translate.models` verifies the configured file, checks the Hugging Face cache, and downloads only if needed. Hy-MT2 remains available as `hymt`.
+- Hy-MT3 uses Tencent's official English translation template and sampling parameters with a subtitle-sized default of 512 output tokens (explicit profile settings still win). Put the official GGUF at `models/hy-mt/Hy-MT3-1.8B-Q8_0.gguf` and select `hymt3`; it uses one slot, Flash Attention, and Q8 KV cache. After selecting `hymt3` in `config.toml`, `uv run python -m auto_translate.models` verifies the configured file, checks the Hugging Face cache, and downloads only if needed. Hy-MT2 remains available as `hymt`.
 - Silero VAD runs on CPU by default. Adaptive thresholding is optional; fixed thresholding is the default.
 - `glossary.toml` stores names and terminology. GPU and playback settings can be adjusted in the local configuration.
 
@@ -116,6 +121,12 @@ uv run video-translate "https://www.youtube.com/watch?v=VIDEO_ID" --mpv --video-
 uv run video-translate "https://www.youtube.com/watch?v=VIDEO_ID" --mpv --asr-backend qwen3-asr --translate-backend plamo
 ```
 
+Ruby-ASR Subtitle with PLaMo 2B:
+
+```powershell
+uv run video-translate "https://www.youtube.com/watch?v=VIDEO_ID" --mpv --asr-backend ruby-asr --translate-backend plamo --asr-language auto
+```
+
 Use `uv run video-translate --help` for playback, live/VOD, model-path, and diagnostics options. The CLI accepts a local media path as its positional source argument.
 
 ## GUI executable (optional)
@@ -142,7 +153,7 @@ uv run --locked --group ci python -m compileall -q src tests
 uv run --locked --group ci --extra gui --extra asr python -m pytest -q
 ```
 
-GitHub Actions runs lint and compilation checks, plus CPU test suites on Windows and Ubuntu for pushes and pull requests to `main`. The default pytest suite excludes the two real-model test modules; `tests/conftest.py` also blocks real llama-server process launches unless explicitly enabled.
+GitHub Actions runs lint and compilation checks, plus CPU test suites on Windows and Ubuntu for pushes and pull requests to `main` and `experiment/haas-dialogue-silero63`. The default pytest suite excludes the two real-model test modules; `tests/conftest.py` also blocks real llama-server process launches unless explicitly enabled.
 
 Real-model integration tests are optional and require the appropriate installed models, executables and sufficient GPU memory. Run them intentionally and separately from routine checks:
 
@@ -217,7 +228,22 @@ From the project directory:
 
 ```powershell
 git pull --ff-only origin main
-uv sync --extra gui --extra diagnostics --extra asr
+uv sync --locked --extra gui --extra diagnostics --extra asr --extra vad
 ```
 
 If local tracked changes prevent a fast-forward update, review or back them up before resetting. Keep your private configuration, model files and runtime binaries.
+
+### Maintenance upgrade (2026-12-02)
+
+The [llama.cpp b12912 release](https://github.com/ggml-org/llama.cpp/releases/tag/b12912) provides Windows x64 CUDA 12 and matching CUDA 12.4 DLL archives. Extract both to a separate `.runtime/llama-b12912-cuda12/` directory, and confirm `llama-server.exe --version` and `--list-devices` before changing `server_path` in `[translate]`, `[asr.qwen3-asr]`, and `[asr.ruby-asr]` where present. Keep the old runtime and existing private settings for rollback. The directory named b12719 may contain a different build (the Ruby guide recorded b12774); the executable version is authoritative. Do not change the pinned Ruby converter, quantizer or model provenance solely because the inference server changes. Test the existing Ruby decoder/projector pair on a short clip before accepting a new server.
+
+To resolve and install the available Python package upgrades on a networked machine, without adding models or globally installing packages:
+
+```powershell
+uv lock --upgrade-package "pyside6==6.12.1" --upgrade-package "ctranslate2==4.9.1" --upgrade-package "huggingface-hub==2.5.0"
+uv sync --locked --group ci --extra gui --extra diagnostics --extra asr --extra vad
+uv run --locked --group ci ruff check src tests
+uv run --locked --group ci --extra gui --extra asr --extra vad python -m pytest -q
+```
+
+Review `uv.lock` and verify the resulting environment before committing any resolver changes. Ruby preparation dependencies are already declared in the lock; include `--extra ruby-prep` when synchronizing that environment. There is no need to prepare or redownload an already verified model. The existing pinned yt-dlp, Silero and speech.cpp versions remain unchanged. The new sample GPU reserve settings are opt-in for existing private configurations; check available memory before adopting them.

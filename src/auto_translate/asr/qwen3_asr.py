@@ -35,7 +35,7 @@ from ..llama_server import (
 from ..runtime_diagnostics import update_metrics
 from ..text_filter import trim_repetition_tail
 from ..windows_subprocess import check_running, stopping
-from .context_echo import speech_key
+from .context_echo import context_match, speech_key
 from .quality_guard import transcript_problem
 
 log = logging.getLogger(__name__)
@@ -148,6 +148,42 @@ def parse_qwen_asr_response(raw: str) -> tuple[str, str]:
 
 
 
+def recover_truncated_prefix(raw: str, duration_s: float) -> tuple[str, str]:
+    """Keep independent complete dialogue, never an unverified cut-off word.
+
+    A long exact decoder loop may end in an incomplete copy. This stricter
+    truncation-only heuristic leaves ordinary short repeated reactions alone.
+    """
+    language, text = parse_qwen_asr_response(raw)
+    if language in ("und", "none") or not text:
+        return "und", ""
+    original = raw.split("<asr_text>", 1)[-1].replace("<|im_end|>", "").strip()
+    original = " ".join(unicodedata.normalize("NFC", original).split())
+    trimmed = trim_repetition_tail(original)
+    loop_found = trimmed != original
+    if loop_found:
+        text = trimmed
+    for loop in re.finditer(r"([ぁ-ヺー一-鿿]{1,12}?)\1{7,}", original):
+        if loop[1] in ("はい", "うん", "待って", "いや", "だめ"):
+            continue
+        tail = original[loop.end():].rstrip("。！？!?")
+        prefix = original[:loop.start()].rstrip()
+        if (len(loop[0]) >= 18 and len(prefix) >= 3
+                and len(tail) < len(loop[1]) and loop[1].startswith(tail)):
+            text = prefix
+            loop_found = True
+            break
+    if not loop_found:
+        ends = list(re.finditer(r"[。！？!?]|(?<!\d)\.(?!\d)", text))
+        if not ends:
+            return "und", ""
+        text = text[:ends[-1].end()].strip()
+    if ("<" in text or transcript_problem(text, duration_s)
+            or (language == "ja" and not has_japanese_recovery_text(text))):
+        return "und", ""
+    return language, text
+
+
 class Qwen3ASRError(RuntimeError):
     """The Qwen3-ASR server failed repeatedly; transcription cannot continue."""
 
@@ -192,8 +228,22 @@ class Qwen3ASR:
     Requires both a model GGUF and an audio projector (mmproj) GGUF.
     """
 
+    backend_name = "qwen3-asr"
+    display_name = "Qwen3-ASR"
+    retain_model_output = False
+    token_hard_limit = 512
+
     def __init__(self, cfg: AsrConfig, context: str = "") -> None:
         self.cfg = cfg
+        self._reliable_decode = cfg.qwen_reliable_decode
+        self._recovery_used = False
+        log.info("%s decode policy: reliable=%s tokens=%d..%d rate=%.1f recovery_attempts=%d "
+                 "short_empty=%s repeat_penalty=%s dry_multiplier=%s language=%s",
+                 self.backend_name,
+                 cfg.qwen_reliable_decode, cfg.qwen_token_min, cfg.qwen_token_max,
+                 cfg.qwen_tokens_per_second, cfg.qwen_recovery_attempts,
+                 cfg.qwen_recover_empty_short, cfg.qwen_repeat_penalty,
+                 cfg.qwen_dry_multiplier, cfg.language)
         # Only after >=15s audio demonstrably hits the 256-token ceiling,
         # prefer the existing bounded two-window recovery rather than spending
         # more time retrying the entire audio with 512 tokens. Normal decodes,
@@ -204,15 +254,19 @@ class Qwen3ASR:
         # Production has no shared samples or speculative text de-duplication.
         self._truncation_recovery_overlap_s = 0.0
         self.context = context.strip()[: cfg.max_context_chars]
-        # Dedicated opt-in experiment; generic stream/name context is NOT
-        # automatically sent to the model (avoids vocabulary hallucinations).
+        # Never send free-form stream descriptions or previous transcripts.
+        # The pipeline supplies a separately selected list of known names.
         self._vocabulary_hint = ""
         self._recent: deque[str] = deque(maxlen=cfg.recent_context_lines)
         self._accepted_keys: deque[str] = deque(maxlen=32)
         self.last_match_score = 0.0
         self.last_raw_transcript = ""
+        self.last_model_output = ""
         self.last_detected_language = "und"
         self.last_rejection: str | None = None
+        self.last_requested_tokens: int | None = None
+        self.last_completion_tokens: int | None = None
+        self.last_finish_reason: str | None = None
         self._state_lock = threading.Lock()
         self._inference_lock = threading.Lock()
         self._restart_lock = threading.Lock()
@@ -242,15 +296,20 @@ class Qwen3ASR:
         args = [
             "--model", str(model_path),
             "--mmproj", str(mmproj_path),
-            "--alias", "qwen3-asr",
+            "--alias", self.backend_name,
             "--threads", str(cfg.threads),
             "--ctx-size", str(cfg.context_size),
+            "--parallel", "1",
         ]
+        # One sequential ASR worker needs only one slot. Enable Flash
+        # Attention on CUDA without changing model or KV-cache precision.
+        if device and device.upper().startswith("CUDA"):
+            args.extend(["--flash-attn", "on" if cfg.qwen_flash_attention else "off"])
         if device:
             args.extend(["--device", device])
 
         self.server = LlamaServer(
-            name="qwen3-asr",
+            name=self.backend_name,
             executable=executable,
             args=args,
             startup_timeout_s=cfg.startup_timeout_s,
@@ -269,10 +328,10 @@ class Qwen3ASR:
             self.close()
             raise
 
-        update_metrics(workers={"asr": f"ready (Qwen3-ASR, {model_path.name})"})
+        update_metrics(workers={"asr": f"ready ({self.display_name}, {model_path.name})"})
         log.info(
-            "Qwen3-ASR ready: model=%s mmproj=%s device=%s",
-            model_path.name, mmproj_path.name, device,
+            "%s ready: model=%s mmproj=%s device=%s",
+            self.display_name, model_path.name, mmproj_path.name, device,
         )
 
     # ------------------------------------------------------------------ #
@@ -292,7 +351,12 @@ class Qwen3ASR:
                     self._remaining(deadline, generation)
                     self.last_detected_language = "und"
                     self.last_raw_transcript = ""
+                    self.last_model_output = ""
                     self.last_rejection = None
+                    self.last_requested_tokens = None
+                    self.last_completion_tokens = None
+                    self.last_finish_reason = None
+                    self._recovery_used = False
                 try:
                     result = self._recognize(audio, probe, deadline, generation)
                     self._transport_failures = 0
@@ -331,7 +395,37 @@ class Qwen3ASR:
     def _recognize(self, audio: np.ndarray, probe: bool, deadline: float, generation: int) -> str:
         text = self._transcribe_with_retries(audio, probe, deadline, generation)
         reason = transcript_problem(text, len(audio) / 16000)
-        if self._should_salvage(audio, probe, deadline, reason):
+        hint = getattr(self, "_vocabulary_hint", "")
+        self.last_match_score = 0.0
+        if not probe and not reason and hint and not getattr(self, "_recovery_used", False):
+            # A lone exact vocabulary term may be genuine dialogue.
+            terms = {speech_key(term) for term in hint.split(", ")}
+            if speech_key(text) not in terms and len(terms) > 1:
+                self.last_match_score = context_match(text, "人名:" + hint)
+            if self.last_match_score >= 0.75:
+                reason = "context_echo"
+            elif (getattr(self.cfg, "qwen_verify_hints", False)
+                  and self.cfg.qwen_recovery_attempts
+                  and any(speech_key(term) in speech_key(text) for term in hint.split(", ")
+                          if speech_key(term))
+                  and self._remaining(deadline, generation) > 2.0):
+                # A same-model unhinted check is evidence of disagreement, not truth.
+                self._recovery_used = True
+                original = (self.last_raw_transcript, self.last_detected_language)
+                try:
+                    candidate = self._decode(audio, probe=False, no_context=True,
+                                             deadline=deadline, generation=generation)
+                    if not transcript_problem(candidate, len(audio) / 16000):
+                        if speech_key(candidate) != speech_key(text):
+                            log.info("Qwen hinted/unhinted disagreement; retaining unhinted candidate")
+                        text = candidate
+                    else:
+                        self.last_raw_transcript, self.last_detected_language = original
+                except (Qwen3ASRResponseError, Qwen3ASRTruncationError, httpx.HTTPError):
+                    self.last_raw_transcript, self.last_detected_language = original
+        if (not (getattr(self, "_reliable_decode", False) and self._recovery_used)
+                and self._should_salvage(audio, probe, deadline, reason)):
+            self._recovery_used = True
             candidate = self._salvage(audio, text, deadline, generation)
             if candidate:
                 text, reason = candidate, None
@@ -412,7 +506,8 @@ class Qwen3ASR:
     def _transcribe_with_retries(
         self, audio: np.ndarray, probe: bool, deadline: float, generation: int,
     ) -> str:
-        for attempt in range(4):
+        attempts = 2 if getattr(self, "_reliable_decode", False) else 4
+        for attempt in range(attempts):
             try:
                 return self._decode_with_recovery(audio, probe, deadline, generation)
             except httpx.HTTPError as exc:
@@ -422,8 +517,8 @@ class Qwen3ASR:
                              or (status is not None and 500 <= status < 600))
                 if not transient:
                     raise Qwen3ASRError(f"Qwen3-ASR permanent HTTP failure: {exc}") from exc
-                log.warning("Qwen3-ASR transient HTTP failure (attempt %d/4): %s", attempt + 1, exc)
-            if attempt < 3:
+                log.warning("Qwen3-ASR transient HTTP failure (attempt %d/%d): %s", attempt + 1, attempts, exc)
+            if attempt + 1 < attempts:
                 try:
                     self._wait_retry(0.5 * (attempt + 1), deadline, generation)
                 except _UtteranceDeadline as exc:
@@ -475,6 +570,16 @@ class Qwen3ASR:
             return self._decode(audio, probe=probe, deadline=deadline, generation=generation)
         except Qwen3ASRTruncationError:
             self._remaining(deadline, generation)
+            if getattr(self, "_reliable_decode", False):
+                if (probe or self._recovery_used or not self.cfg.qwen_recovery_attempts
+                        or self._remaining(deadline, generation) <= 1.25):
+                    raise
+                self._recovery_used = True
+                log.info("%s token-limit recovery: one independent full-window decode",
+                         self.backend_name)
+                return self._decode(audio, probe=False, no_context=True,
+                                    deadline=deadline, generation=generation,
+                                    max_tokens=min(512, max(128, self._token_budget(audio) * 2)))
             recovered = self._recover_truncated_utterance(
                 audio, probe=probe, deadline=deadline, generation=generation,
             )
@@ -501,22 +606,27 @@ class Qwen3ASR:
             self.last_rejection = exc.reason
             self.last_detected_language = "und"
             self.last_raw_transcript = ""
-        log.warning("Qwen3-ASR skipped one utterance (%s): %s", exc.reason, exc)
+        log.warning("%s skipped one utterance (%s): %s", self.backend_name, exc.reason, exc)
 
     def _should_salvage(self, audio: np.ndarray, probe: bool, deadline: float,
                         reason: str | None) -> bool:
         return (reason in {"repeated_character", "repeated_kana_loop",
                            "implausible_length", "implausible_speech_rate"}
                 and self.cfg.recover_rejected_speech and not probe
+                and (not getattr(self, "_reliable_decode", False) or self.cfg.qwen_recovery_attempts)
                 and self.last_detected_language == "ja" and len(audio) >= 6 * 16000
                 and deadline - time.monotonic() > 1.25)
 
     def _salvage(self, audio: np.ndarray, text: str, deadline: float, generation: int) -> str | None:
         raw, language = self.last_raw_transcript, self.last_detected_language
         try:
-            candidate = self._recover_truncated_utterance(
-                audio, probe=False, deadline=deadline, generation=generation,
-            )
+            if getattr(self, "_reliable_decode", False):
+                candidate = self._decode(audio, probe=False, no_context=True,
+                                         deadline=deadline, generation=generation)
+            else:
+                candidate = self._recover_truncated_utterance(
+                    audio, probe=False, deadline=deadline, generation=generation,
+                )
             self._remaining(deadline, generation)
         except CancelledError:
             # Discard partial recovery metadata before releasing inference
@@ -680,6 +790,14 @@ class Qwen3ASR:
             self._generation = generation
             self._cancel_event.set()
             self._cancel_event = threading.Event()
+            if self.retain_model_output:
+                self.last_detected_language = "und"
+                self.last_raw_transcript = ""
+                self.last_model_output = ""
+                self.last_rejection = None
+                self.last_requested_tokens = None
+                self.last_completion_tokens = None
+                self.last_finish_reason = None
 
     def close(self) -> None:
         """Make shutdown visible before waiting for any server lifecycle work."""
@@ -718,12 +836,30 @@ class Qwen3ASR:
                     if accepted_keys:
                         accepted_keys.pop()
 
+    def set_context(self, words: str) -> None:
+        """Apply an already scoped list, never a stream description or prompt."""
+        if not getattr(self.cfg, "qwen_context_bias", True) or self.cfg.language != "ja":
+            self.set_vocabulary_hint("")
+            return
+        terms = []
+        for word in re.split(r"[、,，;；\n]", words):
+            word = word.strip()
+            if (word and word not in terms and len(word) <= 32
+                    and re.fullmatch(r"[ぁ-ヿ一-鿿々ー・A-Za-z0-9 ]+", word)
+                    and (" " not in word or re.search(r"[ぁ-ヿ一-鿿]", word))
+                    and len(", ".join([*terms, word])) <= 220):
+                terms.append(word)
+            if len(terms) >= 12:
+                break
+        self.set_vocabulary_hint(", ".join(terms))
+
     def set_vocabulary_hint(self, words: str) -> None:
         """Set a bounded *experimental* ASR vocabulary, or clear with ''.
 
         This is intentionally separate from stream context/name-fusion. A
         static hotword list must not become an instruction to invent dialogue.
-        The production default is no system message at all.
+        Explicit experimental hints also work in auto mode; ordinary
+        production hints are set only by set_context in Japanese mode.
         """
         if not isinstance(words, str):
             raise TypeError("Vocabulary hint must be a string")
@@ -744,13 +880,22 @@ class Qwen3ASR:
         deadline = time.monotonic() + timeout if deadline is None else deadline
         try:
             with self._inference(deadline, generation):
+                if getattr(self, "_reliable_decode", False):
+                    if self._recovery_used or not self.cfg.qwen_recovery_attempts:
+                        return ""
+                    self._recovery_used = True
                 text = self._decode(audio, probe=probe, no_context=True,
                                     deadline=deadline, generation=generation)
                 with self._state_lock:
                     self._remaining(deadline, generation)
+                    reason = transcript_problem(text, len(audio) / 16000)
                     if not text:
                         self.last_rejection = "no_speech"
-                    return text
+                    elif reason:
+                        self.last_rejection = reason
+                    else:
+                        self.last_rejection = None
+                    return text if not reason else ""
         except CancelledError:
             return ""
         except (Qwen3ASRError, httpx.HTTPError) as exc:
@@ -767,13 +912,81 @@ class Qwen3ASR:
         except (Qwen3ASRError, httpx.HTTPError) as exc:
             log.warning("Qwen3-ASR warmup failed (may still work): %s", exc)
 
+    def _token_budget(self, audio: np.ndarray) -> int:
+        return min(self.token_hard_limit, self.cfg.qwen_token_max, max(self.cfg.qwen_token_min,
+                   int(32 + len(audio) / 16000 * self.cfg.qwen_tokens_per_second)))
+
+    def recover_dialogue(self, audio: np.ndarray, text: str, *, probe: bool,
+                         vad_confidence: float | None, deadline: float,
+                         cancelled=lambda: False) -> str:
+        """One independent padded retry for a short, strong VAD-positive empty cue."""
+        if (not getattr(self, "_reliable_decode", False) or not self.cfg.qwen_recover_empty_short
+                or not self.cfg.qwen_recovery_attempts or self._recovery_used or text or probe
+                or self.last_rejection not in ("empty", "no_speech")
+                or vad_confidence is None or vad_confidence < 0.65
+                or not 0.25 <= len(audio) / 16000 <= 3.0
+                or (len(audio) < 0.8 * 16000 and vad_confidence < 0.85) or cancelled()
+                or not np.isfinite(audio).all() or float(np.mean(audio * audio)) < 0.00001):
+            return text
+        end = min(deadline, time.monotonic() + 3.0)
+        generation = self._generation
+        if end <= time.monotonic() + 0.15:
+            return text
+        try:
+            with self._inference(end, generation):
+                if cancelled() or self._recovery_used:
+                    return text
+                self._recovery_used = True
+                original = (self.last_raw_transcript, self.last_detected_language, self.last_rejection)
+                accepted = False
+                try:
+                    candidate = self._decode(np.pad(audio, (1600, 1600)), probe=False,
+                                             no_context=True, deadline=end, generation=generation)
+                    with self._state_lock:
+                        self._remaining(end, generation)
+                        if (not cancelled() and self.last_detected_language in ("ja", "en", "id", "ms")
+                                and not transcript_problem(candidate, len(audio) / 16000)):
+                            self.last_rejection = None
+                            accepted = True
+                            log.info("%s short empty recovery accepted: vad=%.3f chars=%d",
+                                     self.backend_name, vad_confidence, len(candidate))
+                            return candidate
+                except (Qwen3ASRError, httpx.HTTPError, CancelledError):
+                    pass
+                finally:
+                    with self._state_lock:
+                        if not accepted and not self._cancelled(generation):
+                            self.last_raw_transcript, self.last_detected_language, self.last_rejection = original
+        except (CancelledError, _UtteranceDeadline):
+            pass
+        return text
+
+    def _system_messages(self, hint: str) -> list[dict]:
+        return ([{"role": "system", "content": [{"type": "text", "text": "Vocabulary: " + hint}]}]
+                if hint else [])
+
+    def _completion_content(self, message: dict) -> str | None:
+        return message.get("content")
+
+    def _surface_response(self, raw: str, *, truncated: bool = False) -> str:
+        return raw
+
+    def _diagnostic_transcript(self, raw: str, text: str) -> str:
+        return text
+
+    def _parse_transcript(self, raw: str) -> tuple[str, str]:
+        return parse_qwen_asr_response(raw)
+
+    def _recover_truncated_transcript(self, raw: str, duration_s: float) -> tuple[str, str]:
+        return recover_truncated_prefix(raw, duration_s)
+
     def _transcribe_impl(
         self,
         audio: np.ndarray,
         probe: bool = False,
         no_context: bool = False,
         timeout: float | None = None,
-        max_tokens: int = 256,
+        max_tokens: int | None = None,
         *,
         generation: int | None = None,
         deadline: float | None = None,
@@ -796,6 +1009,11 @@ class Qwen3ASR:
             deadline = time.monotonic() + (self.cfg.response_timeout_s if timeout is None else timeout)
         self._remaining(deadline, generation)
 
+        if max_tokens is None:
+            max_tokens = (self._token_budget(audio)
+                          if (getattr(self, "_reliable_decode", False) or self.retain_model_output)
+                          and not probe else 256)
+
         # Encode audio as WAV base64
         wav = wav_bytes(audio, normalize=True)
         b64 = base64.b64encode(wav).decode("ascii")
@@ -803,15 +1021,8 @@ class Qwen3ASR:
         # With asr.language = "auto", Qwen detects the language from audio.
         # The project defaults to "ja"; forcing Japanese can turn English
         # dialogue and game sounds into misleading Japanese hypotheses.
-        messages = []
         hint = getattr(self, "_vocabulary_hint", "")
-        if hint and not no_context and not probe:
-            # Qwen3-ASR's chat template accepts vocabulary as a system turn.
-            # Audio remains the only user message. This is *not* forced text.
-            messages.append({
-                "role": "system",
-                "content": [{"type": "text", "text": "Vocabulary: " + hint}],
-            })
+        messages = self._system_messages(hint if not no_context and not probe else "")
         messages.append(
             {
                 "role": "user",
@@ -837,7 +1048,14 @@ class Qwen3ASR:
             "temperature": 0.0 if not probe else 0.3,
             "max_tokens": max_tokens,
             "stream": False,
+            "cache_prompt": getattr(getattr(self, "cfg", None), "qwen_cache_prompt", False),
         }
+
+        if getattr(self, "_reliable_decode", False) and not probe:
+            for key, value in (("repeat_penalty", self.cfg.qwen_repeat_penalty),
+                               ("dry_multiplier", self.cfg.qwen_dry_multiplier)):
+                if value is not None:
+                    payload[key] = value
 
         http_s = 0.0
         try:
@@ -877,31 +1095,65 @@ class Qwen3ASR:
         usage = body.get("usage")
         tokens = usage.get("completion_tokens") if isinstance(usage, dict) else None
         self._remaining(deadline, generation)
+        message = choice.get("message")
+        content = self._completion_content(message) if isinstance(message, dict) else None
+        if self.retain_model_output and isinstance(content, str):
+            with self._state_lock:
+                self._remaining(deadline, generation)
+                self.last_model_output = content
+                self.last_requested_tokens = max_tokens
+                self.last_completion_tokens = tokens if type(tokens) is int else None
+                self.last_finish_reason = finish
+            log.debug(
+                "%s completion requested=%d actual=%s finish=%s raw=%r",
+                self.backend_name, max_tokens,
+                tokens if type(tokens) is int else "unreported", finish, content[:500],
+            )
         # llama.cpp chat completions use "stop" for a completed sequence and
         # "length" for a limit. A missing finish reason is ambiguous, even
         # below the cap. Reaching the cap is enough to try bounded recovery.
         if finish == "length" or (finish is None and type(tokens) is int and tokens >= max_tokens):
+            if getattr(self, "_reliable_decode", False):
+                raw = content
+                if isinstance(raw, str) and not probe:
+                    if forced_prefix and "<asr_text>" not in raw:
+                        raw = forced_prefix + raw
+                    surface = self._surface_response(raw, truncated=True)
+                    lang, prefix = self._recover_truncated_transcript(surface, len(audio) / 16000)
+                    if prefix:
+                        with self._state_lock:
+                            self._remaining(deadline, generation)
+                            self.last_detected_language = lang
+                            self.last_raw_transcript = self._diagnostic_transcript(raw, prefix)
+                        self._recovery_used = True
+                        log.info("%s token-limit partial recovered: duration=%.2fs tokens=%s chars=%d",
+                                 self.backend_name, len(audio) / 16000, tokens, len(prefix))
+                        update_metrics(counters={"asr_truncated_recovered": 1})
+                        return prefix
+                raise Qwen3ASRTruncationError("Qwen3-ASR output truncated; no validated prefix")
             prefer_split = bool(getattr(self, "_prefer_split_on_truncation", False))
             if (prefer_split and max_tokens < 512
                     and len(audio) >= LONG_TRUNCATION_SPLIT_MIN_S * 16000):
                 log.info(
-                    "Qwen3-ASR experiment: %.1fs audio hit %d-token limit; "
-                    "try bounded split recovery first", len(audio) / 16000, max_tokens,
+                    "%s experiment: %.1fs audio hit %d-token limit; "
+                    "try bounded split recovery first",
+                    self.backend_name, len(audio) / 16000, max_tokens,
                 )
                 raise Qwen3ASRTruncationError(
                     "Qwen3-ASR long audio truncated; experimental split-first recovery"
                 )
-            if max_tokens < 512 and self._remaining(deadline, generation) > 0.5:
-                log.warning("Qwen3-ASR hit %d-token limit; retrying with 512", max_tokens)
+            if (not self.retain_model_output and max_tokens < self.token_hard_limit
+                    and self._remaining(deadline, generation) > 0.5):
+                log.warning("%s hit %d-token limit; retrying with %d",
+                            self.backend_name, max_tokens, self.token_hard_limit)
                 return self._transcribe_impl(audio, probe=probe, no_context=no_context,
-                                             max_tokens=512, deadline=deadline, generation=generation,
+                                             max_tokens=self.token_hard_limit,
+                                             deadline=deadline, generation=generation,
                                              language=language)
             raise Qwen3ASRTruncationError("Qwen3-ASR output truncated at token limit")
 
         if finish != "stop":
             raise Qwen3ASRResponseError("Missing or unsupported llama-server finish_reason")
-        message = choice.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str):
             raise Qwen3ASRResponseError("Invalid llama-server transcript content")
         # A prefilled turn normally returns only the continuation. Restore the
@@ -910,18 +1162,18 @@ class Qwen3ASR:
         if forced_prefix and "<asr_text>" not in content:
             content = forced_prefix + content
         # Keep model-detected language metadata separate from spoken text.
-        language, text = parse_qwen_asr_response(content)
+        language, text = self._parse_transcript(self._surface_response(content))
         with self._state_lock:
             self._remaining(deadline, generation)
             self.last_detected_language = language
-            self.last_raw_transcript = text
+            self.last_raw_transcript = self._diagnostic_transcript(content, text)
 
         elapsed = time.perf_counter() - t0
         duration_s = len(audio) / 16000
         rtf = elapsed / max(duration_s, 1e-3)
         log.debug(
-            "Qwen3-ASR: %.1fs audio -> %.1fs http, %.1fs total (%.2fx RTF): %s",
-            duration_s, http_s, elapsed, rtf, text[:60],
+            "%s: %.1fs audio -> %.1fs http, %.1fs total (%.2fx RTF): %s",
+            self.backend_name, duration_s, http_s, elapsed, rtf, text[:60],
         )
         update_metrics(
             stages={"asr_s": round(elapsed, 3), "asr_rtf": round(rtf, 3)},

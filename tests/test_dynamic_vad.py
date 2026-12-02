@@ -134,3 +134,51 @@ def test_haas_guard_preserves_dynamic_config_and_baseline():
 def test_invalid_dynamic_vad_options_rejected(changes):
     with pytest.raises(ValueError):
         VadConfig(**changes)
+
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("fallback", [0.0, 12.0])
+def test_dialogue_matches_qwen_vad_except_observability(live, fallback):
+    from dataclasses import asdict
+
+    from auto_translate.config import vad_for_haas_dialogue, vad_for_source
+
+    original = VadConfig(
+        model_dir="models/vad/silero-6.3/silero_vad.onnx",
+        threshold=0.24, neg_threshold=0.16, dynamic_threshold=True,
+        min_speech_ms=120, min_silence_ms=400, prob_smooth_frames=3,
+        max_utterance_s=14, live_max_utterance_s=7, fallback_s=fallback,
+    )
+    qwen = vad_for_source(original, live=live)
+    dialogue = vad_for_haas_dialogue(qwen)
+    expected = asdict(qwen)
+    expected["log_coverage"] = True
+    assert asdict(dialogue) == expected
+    assert dialogue is not qwen
+    assert not qwen.log_coverage
+    assert dialogue.model_dir == original.model_dir
+    assert vad_for_haas_game_audio(original).threshold == pytest.approx(0.28)
+
+
+def test_legacy_dialogue_flag_does_not_change_shared_vad():
+    from auto_translate.config import vad_for_haas_dialogue
+
+    cfg = VadConfig(haas_dialogue_sensitive=False, model_dir="silero-6.3.onnx")
+    result = vad_for_haas_dialogue(cfg)
+    assert result.model_dir == cfg.model_dir
+    assert result.threshold == cfg.threshold
+    assert result.fallback_s == cfg.fallback_s
+
+
+def test_coverage_logging_and_seek_reset(segmenter, caplog):
+    import logging
+
+    seg = segmenter(log_coverage=True)
+    with caplog.at_level(logging.INFO, logger="auto_translate.vad"):
+        _observe(seg, 0.05, seconds=11)
+    assert "VAD coverage gen=0" in caplog.text
+    assert "positive=0.0%" in caplog.text
+    assert seg._coverage_frames > 0
+    seg._reset(160000, generation=1)
+    assert seg._coverage_frames == 0
+    assert seg._coverage_positive == 0

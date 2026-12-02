@@ -3,6 +3,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 from auto_translate.gui import VideoTranslateWindow
@@ -34,7 +35,9 @@ def _make_window(tmp_path):
     config_file = tmp_path / "config.toml"
     if not config_file.exists():
         config_file.write_text(_CONFIG, encoding="utf-8")
-    window = VideoTranslateWindow(tmp_path)
+    # Share a real preference store across windows without touching HKCU.
+    preferences = QSettings(str(tmp_path.parent / "gui.ini"), QSettings.Format.IniFormat)
+    window = VideoTranslateWindow(tmp_path, preferences=preferences)
     return window
 
 
@@ -85,6 +88,24 @@ def test_last_picked_asr_and_translator_survive_gui_reopen(tmp_path):
         prefs.sync()
 
 
+def test_ruby_and_plamo_survive_gui_reopen(tmp_path):
+    root = tmp_path / "subtitle"
+    window = _make_window(root)
+    try:
+        window.asr_backend.setCurrentIndex(window.asr_backend.findData("ruby-asr"))
+        window.mt_backend.setCurrentIndex(window.mt_backend.findData("plamo"))
+        assert "Ruby-ASR 1.7B Subtitle" in window.asr_backend.currentText()
+        assert window.asr_model.text().endswith("Ruby-ASR-1.7B-Subtitle-Q8_0.gguf")
+    finally:
+        window.close()
+    reopened = _make_window(root)
+    try:
+        assert (reopened.asr_backend.currentData(), reopened.mt_backend.currentData()) == ("ruby-asr", "plamo")
+        assert reopened._get_asr_model_override() is None
+    finally:
+        reopened.close()
+
+
 def test_invalid_saved_backends_fall_back_to_config_without_crashing(tmp_path):
     root = tmp_path / "universal"
     first = _make_window(root)
@@ -125,3 +146,36 @@ def test_gui_selections_are_scoped_to_project_folder(tmp_path):
                 window.close()
                 window._preferences.remove(window._preferences_prefix)
                 window._preferences.sync()
+
+
+def test_haas_dialogue_dropdown_is_independent_and_persistent(tmp_path):
+    root = tmp_path / "dialogue"
+    first = _make_window(root)
+    prefs = first._preferences
+    prefix = first._preferences_prefix
+    try:
+        original_config = (root / "config.toml").read_bytes()
+        index = first.asr_backend.findData("haas-dialogue")
+        assert index >= 0
+        first.asr_backend.setCurrentIndex(index)
+        assert first.asr_backend.currentText().startswith("Haas — DeNA Dialogue")
+        assert first.asr_model.text() == "models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf"
+        assert first._get_asr_model_override() is None
+        first.asr_model.setText("C:/models/custom-dialogue.gguf")
+        first.asr_backend.setCurrentIndex(first.asr_backend.findData("haas"))
+        assert first.asr_model.text() == "C:/models/haas"
+        first.asr_backend.setCurrentIndex(index)
+        assert first.asr_model.text() == "C:/models/custom-dialogue.gguf"
+        assert first._get_asr_model_override() == "C:/models/custom-dialogue.gguf"
+        first.close()
+        reopened = _make_window(root)
+        try:
+            assert reopened.asr_backend.currentData() == "haas-dialogue"
+            assert reopened.asr_model.text() == "models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf"
+            assert (root / "config.toml").read_bytes() == original_config
+        finally:
+            reopened.close()
+    finally:
+        first.close()
+        prefs.remove(prefix)
+        prefs.sync()

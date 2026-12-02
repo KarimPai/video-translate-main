@@ -188,8 +188,18 @@ def resolve_selected_model_paths(
             resolved["model_path"] = new
             log.info("Resolved Whisper local model: %s", new)
         return resolved
-    if backend_type == "asr" and backend_name == "qwen3-asr":
-        keys = ("model_path", "mmproj_path")
+    if backend_type == "asr" and backend_name == "ruby-asr":
+        from .ruby_models import DECODER, PROJECTOR
+        model = _resolve_gguf(resolved.get("model_path") or f"models/ruby-asr/{DECODER}", root)
+        resolved["model_path"] = model
+        requested = resolved.get("mmproj_path")
+        if requested:
+            resolved["mmproj_path"] = _relocate_qwen_projector(requested, model, root)
+        elif _gguf_ok(Path(model).with_name(PROJECTOR)):
+            resolved["mmproj_path"] = str(Path(model).with_name(PROJECTOR))
+        return resolved
+    if backend_type == "asr" and backend_name in {"qwen3-asr", "haas-dialogue"}:
+        keys = ("model_path", "mmproj_path") if backend_name == "qwen3-asr" else ("model_path",)
     elif backend_type == "translate" and backend_name in (
             "gemma4", "plamo", "plamo8b", "hymt", "hymt3"):
         keys = ("model_path",)

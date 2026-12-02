@@ -15,6 +15,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 _QWEN3_ASR_DEFAULT_MODEL = "Qwen3-ASR-1.7B-Q8_0.gguf"
+_QWEN3_ASR_BF16_PROJECTOR = "mmproj-Qwen3-ASR-1.7B-BF16.gguf"
 
 
 @dataclass(frozen=True)
@@ -222,6 +223,19 @@ def _register_builtin_backends(registry: ModelRegistry) -> None:
         ),
     )
 
+    # DeNA dialogue-tuned Haas shares the runtime, not the original checkpoint.
+    registry.register_asr(
+        "haas-dialogue",
+        factory=_haas_dialogue_asr_factory,
+        capabilities=BackendCapabilities(
+            runtime="speech_cpp",
+            device="vulkan",
+            source_lang="ja",
+            vram_gb=0.6,
+            description="DeNA Haas-ja-v1.0-dialogue (experimental, local GGUF)",
+        ),
+    )
+
     # Qwen3-ASR
     registry.register_asr(
         "qwen3-asr",
@@ -233,6 +247,13 @@ def _register_builtin_backends(registry: ModelRegistry) -> None:
             vram_gb=2.0,
             description="Qwen3-ASR 1.7B via llama.cpp (CUDA GPU, multimodal)",
         ),
+    )
+
+    registry.register_asr(
+        "ruby-asr", factory=_ruby_asr_factory,
+        capabilities=BackendCapabilities(runtime="llama_cpp", device="cuda", source_lang="ja",
+                                         description="Ruby-ASR 1.7B Subtitle (CUDA, local GGUF)",
+                                         vram_gb=2.0),
     )
 
     # Whisper Large-v3 Turbo
@@ -354,11 +375,32 @@ def _haas_asr_factory(config: Any, **kwargs: Any) -> Any:
     return HaasASR(config, context=context)
 
 
+def _haas_dialogue_asr_factory(config: Any, **kwargs: Any) -> Any:
+    """Require a local Dialogue GGUF; never silently start original Haas."""
+    from .config import HAAS_DIALOGUE_MODEL_PATH, AsrConfig
+
+    if isinstance(config, dict):
+        config = dict(config)
+        config.setdefault("model_path", HAAS_DIALOGUE_MODEL_PATH)
+        config.setdefault("haas_dialogue_recovery", True)
+        config = AsrConfig(**config)
+    path = Path(config.model_path).expanduser()
+    if path.suffix.casefold() != ".gguf" or not path.is_file():
+        raise ValueError(
+            "DeNA Haas Dialogue needs a verified speech.cpp-compatible local GGUF. "
+            "Set the ASR model path in the GUI or [asr.haas-dialogue] model_path "
+            f"in config.toml. Expected: {path}"
+        )
+    config = replace(config, model_path=str(path.resolve()))
+    return _haas_asr_factory(config, **kwargs)
+
+
 def _qwen3_asr_factory(config: Any, **kwargs: Any) -> Any:
     """Factory for Qwen3-ASR.
 
     Qwen3-ASR must never inherit Haas's model path from dataclass defaults.
-    Defaults to the standard local Q8_0 checkpoint and its matching projector.
+    Defaults to the standard local Q8_0 checkpoint with BF16 audio projector
+    when available; explicit projector choices are preserved.
     """
     from .asr.qwen3_asr import Qwen3ASR
     from .config import AsrConfig
@@ -393,8 +435,9 @@ def _qwen3_asr_factory(config: Any, **kwargs: Any) -> Any:
         )
     model_name = Path(model_path).name
     projector_name = f"mmproj-{model_name}"
+    allowed_projectors = {name.casefold() for name in _qwen3_projector_names(model_name)}
     if (model_name.casefold().startswith("mmproj-")
-            or Path(mmproj_path).name.casefold() != projector_name.casefold()):
+            or Path(mmproj_path).name.casefold() not in allowed_projectors):
         raise ValueError(
             f"Qwen3-ASR model and mmproj do not match: {model_name} and "
             f"{Path(mmproj_path).name}. Use the matching projector {projector_name}."
@@ -403,6 +446,23 @@ def _qwen3_asr_factory(config: Any, **kwargs: Any) -> Any:
 
     context = kwargs.pop("context", "")
     return Qwen3ASR(config, context=context)
+
+
+def _ruby_asr_factory(config: Any, **kwargs: Any) -> Any:
+    from .asr.ruby_asr import RubyASR
+    from .config import AsrConfig, Config, get_backend_config
+    from .model_discovery import models_root
+    from .ruby_models import DECODER, PROJECTOR, validate_pair
+
+    if isinstance(config, dict):
+        defaults = get_backend_config(Config(), "asr", "ruby-asr")
+        config = AsrConfig(**(defaults | config))
+    model = Path(config.model_path).expanduser() if config.model_path else models_root() / "ruby-asr" / DECODER
+    if model == Path("models/ruby-asr") / DECODER and not model.is_file():
+        model = models_root() / "ruby-asr" / DECODER
+    projector = Path(config.mmproj_path) if config.mmproj_path else model.with_name(PROJECTOR)
+    validate_pair(model, projector)
+    return RubyASR(replace(config, model_path=str(model), mmproj_path=str(projector)))
 
 
 def _qwen3_asr_family(path: str) -> str | None:
@@ -446,12 +506,27 @@ def _find_qwen3_asr_model() -> str:
     return ""
 
 
+def _qwen3_projector_names(model_name: str) -> list[str]:
+    """Only exact checkpoint identity; allow higher precision for known pairs."""
+    if model_name.casefold() == _QWEN3_ASR_DEFAULT_MODEL.casefold():
+        return [_QWEN3_ASR_BF16_PROJECTOR, f"mmproj-{model_name}"]
+    # The JA fine-tune has a distinct encoder. Never use the base Qwen mmproj
+    # just because the model size is the same. These optional names are accepted
+    # only for an explicitly selected JA checkpoint and must come from its weights.
+    if model_name.casefold() == "qwen3-asr-1.7b-ja-q8_0.gguf":
+        return ["mmproj-Qwen3-ASR-1.7B-JA-BF16.gguf",
+                "mmproj-Qwen3-ASR-1.7B-JA-F16.gguf", f"mmproj-{model_name}"]
+    return [f"mmproj-{model_name}"]
+
+
 def _find_qwen3_asr_mmproj(model_path: str) -> str:
-    """Infer a projector only beside the selected checkpoint."""
+    """Prefer a higher-precision projector from the exact checkpoint."""
     model = Path(model_path).expanduser()
-    projector = model.with_name(f"mmproj-{model.name}")
-    if projector.is_file() and projector.resolve().parent == model.resolve().parent:
-        return str(projector)
+    names = _qwen3_projector_names(model.name)
+    for name in names:
+        projector = model.with_name(name)
+        if projector.is_file() and projector.resolve().parent == model.resolve().parent:
+            return str(projector)
     return ""
 
 

@@ -14,6 +14,8 @@ import time
 import unicodedata
 import wave
 from collections import deque
+from itertools import pairwise
+from pathlib import Path
 
 import httpx
 import numpy as np
@@ -50,7 +52,7 @@ class HaasError(RuntimeError):
     """The Haas ASR server failed repeatedly; translation cannot continue."""
 
 
-def wav_bytes(audio: np.ndarray, *, normalize: bool = True) -> bytes:
+def wav_bytes(audio: np.ndarray, *, normalize: bool = True, max_gain: float = 2.5) -> bytes:
     """Convert float32 mono 16 kHz audio to WAV bytes."""
     value = np.asarray(audio, dtype=np.float32)
     if value.ndim != 1 or not np.isfinite(value).all():
@@ -66,7 +68,7 @@ def wav_bytes(audio: np.ndarray, *, normalize: bool = True) -> bytes:
         # Require active_rms >= 0.006 (not 0.001) so that very quiet rumble is
         # not boosted.  Genuine Japanese speech typically has active_rms > 0.01.
         if active_rms >= 0.006 and rms < 0.02:
-            gain = max(1.0, min(2.5, 0.02 / rms, 0.95 / float(np.max(np.abs(value)))))
+            gain = max(1.0, min(max_gain, 0.02 / rms, 0.95 / float(np.max(np.abs(value)))))
             value = value * gain
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as wav:
@@ -141,14 +143,23 @@ class HaasASR:
         # --speech-server / asr.speech_server_path overrides the shared server_path.
         executable = resolve_speech_executable(cfg.speech_server_path or cfg.server_path or None)
         device = "gpu" if cfg.cuda_device >= 0 else "cpu"
+        log.info("Haas speech.cpp executable: %s", executable)
 
+        model_name = cfg.model_path.strip() or "haas-ja-v1.0"
+        if model_name.lower().endswith(".gguf"):
+            checkpoint = Path(model_name).expanduser().resolve()
+            if not checkpoint.is_file():
+                raise HaasError(f"Configured Haas GGUF does not exist: {checkpoint}")
+            model_name = str(checkpoint)
         self.server = SpeechCppServer(
-            model_name="haas-ja-v1.0",
+            model_name=model_name,
             executable=executable,
             device=device,
             threads=cfg.threads,
             startup_timeout_s=cfg.startup_timeout_s,
         )
+        self.server.keywords = tuple(cfg.haas_keywords)
+        self.server.noise_reduction = cfg.haas_noise_reduction
         try:
             self.server.start()
             # Warmup with silent audio to reserve encoder workspace (reduced for faster startup)
@@ -161,9 +172,10 @@ class HaasASR:
         except BaseException:
             self.close()
             raise
-        update_metrics(workers={"asr": "ready (Haas-ja-v1.0)"})
-        log.info("Haas-ja-v1.0 ready (pid=%s, device=%s, context biasing unsupported)",
-                 self.server.process.pid, device)
+        update_metrics(workers={"asr": f"ready ({Path(model_name).name})"})
+        log.info("Haas %s ready (pid=%s, device=%s, keywords=%d, enhancement=%s)",
+                 model_name, self.server.process.pid, device, len(cfg.haas_keywords),
+                 cfg.haas_noise_reduction or "off")
 
     def set_context(self, context: str) -> None:
         """Explicitly report unsupported context hints instead of pretending to apply them."""
@@ -249,6 +261,7 @@ class HaasASR:
             try:
                 text, timing = self.server.transcribe_with_timing(
                     wav, timeout=max(0.0, deadline - time.monotonic()),
+                    **({"use_keywords": False} if self.cfg.haas_keywords else {}),
                 )
             except (httpx.HTTPError, SpeechServerError, TimeoutError, ValueError) as exc:
                 if self._closed:
@@ -276,8 +289,86 @@ class HaasASR:
         self.last_rejection = "not_japanese"
         return ""
 
+    def recover_dialogue(self, audio: np.ndarray, text: str, *, probe: bool,
+                         vad_confidence: float | None, deadline: float,
+                         cancelled=lambda: False) -> str:
+        """One bounded alternate decode pass on high-confidence VAD-positive audio.
+
+        Never retry noise probes, language/quality/blocklist rejections or
+        transport failures. Keep the original candidate if recovery is weak.
+        """
+        if (not self.cfg.haas_dialogue_recovery or probe or vad_confidence is None
+                or vad_confidence < 0.65 or cancelled()):
+            return text
+        duration = len(audio) / 16000
+        chars = len(_JAPANESE_SCRIPT.findall(text))
+        empty = not text and self.last_rejection == "no_speech"
+        sparse = bool(text and duration >= 6 and 0 < chars <= max(1, int(duration / 3)))
+        if not (empty or sparse) or not 0.8 <= duration <= 20:
+            return text
+        end = min(deadline, time.monotonic() + 5.0)
+        if end <= time.monotonic():
+            return text
+        original = (self.last_raw_transcript, self.last_rejection, self.last_timing)
+        with self._state_lock:
+            generation = self._generation
+        # Balanced, nonoverlapping windows: avoid duplicate audio or unbounded
+        # retries. For short failures change padding/normalization instead.
+        parts = max(1, int(np.ceil(duration / 5.0)))
+        boundaries = np.linspace(0, len(audio), parts + 1, dtype=int)
+        candidates = []
+        complete = True
+        log.info("Dialogue recovery start: duration=%.2fs vad=%.3f reason=%s parts=%d",
+                 duration, vad_confidence, "empty" if empty else "sparse", parts)
+        for left, right in pairwise(boundaries):
+            if cancelled() or time.monotonic() >= end or generation != self._generation:
+                complete = False
+                break
+            chunk = audio[left:right]
+            # Change the acoustic presentation without aggressive amplification.
+            # Stronger gain is bounded and only applied to qualifying quiet speech.
+            rms = float(np.sqrt(np.mean(chunk * chunk)))
+            normalize = rms < 0.02
+            if parts == 1:
+                chunk = np.pad(chunk, (1600, 1600))
+            result = self._decode(chunk, False, max(0.0, end - time.monotonic()),
+                                  deadline=end, normalize=normalize, max_gain=4.0)
+            log.info("Dialogue recovery part %.2f-%.2fs rms=%.5f chars=%d reason=%s",
+                     left / 16000, right / 16000, rms,
+                     len(_JAPANESE_SCRIPT.findall(result)), self.last_rejection)
+            if result and is_japanese_text(result):
+                candidates.append(result)
+            if self.last_rejection == "error":
+                complete = False
+                break
+        recovered = " ".join(candidates)
+        recovered_chars = len(_JAPANESE_SCRIPT.findall(recovered))
+        # Do not swap a valid original for a lone unrelated fragment merely
+        # because it is longer. Multiple windows or retained original text
+        # supply a conservative (not accuracy-verified) improvement signal.
+        original_key = speech_key(text)
+        recovered_key = speech_key(recovered)
+        improved = (recovered_chars > 0 if empty else
+                    recovered_chars >= max(chars + 3, chars * 2)
+                    and (len(candidates) >= 2 or bool(original_key and original_key in recovered_key)))
+        if (complete and improved and not cancelled()
+                and generation == self._generation
+                and not transcript_problem(recovered, duration)
+                and not any(word in recovered for word in self.cfg.blocklist)):
+            self.last_raw_transcript = recovered
+            self.last_rejection = None
+            log.info("Dialogue recovery accepted: original_chars=%d recovered_chars=%d",
+                     chars, recovered_chars)
+            return recovered
+        if generation == self._generation:
+            self.last_raw_transcript, self.last_rejection, self.last_timing = original
+        log.info("Dialogue recovery retained original: original_chars=%d recovered_chars=%d",
+                 chars, recovered_chars)
+        return text
+
     def _decode(self, audio: np.ndarray, probe: bool, timeout: float,
-                *, deadline: float | None = None) -> str:
+                *, deadline: float | None = None, normalize: bool | None = None,
+                max_gain: float = 2.5) -> str:
         deadline = min(deadline, time.monotonic() + timeout) if deadline is not None else (
             time.monotonic() + timeout
         )
@@ -292,7 +383,9 @@ class HaasASR:
         if not len(audio):
             return ""
         prep_start = time.monotonic()
-        wav = wav_bytes(audio, normalize=not probe)
+        if normalize is None:
+            normalize = not probe and self.cfg.haas_normalize_audio
+        wav = wav_bytes(audio, normalize=normalize, max_gain=max_gain)
         prep_time = time.monotonic() - prep_start
         started = time.monotonic()
         if not _acquire_until(self._inference_lock, deadline):
@@ -337,6 +430,10 @@ class HaasASR:
 
         if problem:
             self.last_rejection = problem
+            if self.cfg.haas_dialogue_recovery and problem == "no_speech":
+                log.info("Dialogue empty decode: duration=%.2fs rms=%.5f peak=%.5f raw=%r",
+                         duration_s, float(np.sqrt(np.mean(audio * audio))),
+                         float(np.max(np.abs(audio))), self.last_raw_transcript[:160])
             log.debug("Discarding ASR output (%s): %s", problem, " ".join(text[:200].split()))
             return ""
         elapsed = time.monotonic() - started

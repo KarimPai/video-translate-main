@@ -160,12 +160,12 @@ class VideoTranslateWindow(QMainWindow):
     PLAYER_IDLE_TIMEOUT_S = 3.0
     diagnosticsExported = Signal(str, str)
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, preferences: QSettings | None = None):
         super().__init__()
         self.root = root
         # Keep GUI-only choices per project and Windows account, not in tracked
         # config.toml. This also works when the application is packaged as an exe.
-        self._preferences = QSettings("KarimPai", "VideoTranslate")
+        self._preferences = preferences if preferences is not None else QSettings("KarimPai", "VideoTranslate")
         project_id = hashlib.sha256(str(root.resolve()).casefold().encode("utf-8")).hexdigest()[:24]
         self._preferences_prefix = f"projects/{project_id}"
         self._job = None
@@ -486,7 +486,8 @@ class VideoTranslateWindow(QMainWindow):
             self.asr_backend.clear()
             for name in backends.get("asr", []):
                 caps = registry.get_capabilities("asr", name)
-                label = f"{name} — {caps.description}" if caps else name
+                display_name = {"haas": "Haas — Original", "haas-dialogue": "Haas — DeNA Dialogue"}.get(name, name)
+                label = f"{display_name} — {caps.description}" if caps else display_name
                 self.asr_backend.addItem(label, name)
             # Translation backends
             self.mt_backend.clear()
@@ -531,7 +532,8 @@ class VideoTranslateWindow(QMainWindow):
                 self.asr_backend.clear()
                 for name in backends.get("asr", []):
                     caps = registry.get_capabilities("asr", name)
-                    label = f"{name} — {caps.description}" if caps else name
+                    display_name = {"haas": "Haas — Original", "haas-dialogue": "Haas — DeNA Dialogue"}.get(name, name)
+                    label = f"{display_name} — {caps.description}" if caps else display_name
                     self.asr_backend.addItem(label, name)
                 self.mt_backend.clear()
                 for name in backends.get("translate", []):

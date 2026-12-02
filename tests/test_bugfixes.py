@@ -87,6 +87,18 @@ def test_get_backend_config_precedence_cli_over_profile():
     assert merged["context_size"] == 4096
 
 
+def test_hymt3_subtitle_token_default_and_explicit_overrides():
+    from auto_translate.config import Config, get_backend_config
+
+    cfg = Config()
+    assert get_backend_config(cfg, "translate", "hymt3")["max_tokens"] == 512
+    cfg.translate_profiles["hymt3"] = {"max_tokens": 1024}
+    assert get_backend_config(cfg, "translate", "hymt3")["max_tokens"] == 1024
+    assert get_backend_config(
+        cfg, "translate", "hymt3", explicit_overrides={"max_tokens": 256}
+    )["max_tokens"] == 256
+
+
 def test_get_backend_config_translate_precedence():
     """Translation backend precedence: CLI > profile > common."""
     from auto_translate.config import Config, get_backend_config

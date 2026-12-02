@@ -383,14 +383,14 @@ def test_config_example_mentions_plamo8b():
     example_path = Path(__file__).parent.parent / "config.example.toml"
     assert example_path.is_file(), "config.example.toml not found"
 
-    content = example_path.read_text()
+    content = example_path.read_text(encoding="utf-8")
     assert "plamo8b" in content, "plamo8b not documented in config.example.toml"
 
 
 def test_config_example_translate_backend_plamo8b():
     """Test that config.example.toml shows translate_backend = 'plamo8b'."""
     example_path = Path(__file__).parent.parent / "config.example.toml"
-    content = example_path.read_text()
+    content = example_path.read_text(encoding="utf-8")
 
     assert 'translate_backend = "plamo8b"' in content, (
         'Missing translate_backend = "plamo8b" example in config.example.toml'
@@ -400,7 +400,7 @@ def test_config_example_translate_backend_plamo8b():
 def test_config_example_plamo8b_profile():
     """Test that config.example.toml documents [translate.plamo8b] profile."""
     example_path = Path(__file__).parent.parent / "config.example.toml"
-    content = example_path.read_text()
+    content = example_path.read_text(encoding="utf-8")
 
     assert "[translate.plamo8b]" in content, (
         "Missing [translate.plamo8b] profile in config.example.toml"

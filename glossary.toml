@@ -267,12 +267,17 @@
 # Botan - ambiguous with "button"
 "ぼたん" = "Botan"
 "ボタン" = "Botan"
+"ぼたんちゃん" = "Botan-chan"
+"ボタンちゃん" = "Botan-chan"
 "シシロン" = "Shishiron"
 "ししろん" = "Shishiron"
 # Pekora
 "ぺこら" = "Pekora"
 "ペコラ" = "Pekora"
 "ぺこちゃん" = "Peko-chan"
+"いろは" = "Iroha"
+"スバル" = "Subaru"
+"かなた" = "Kanata"
 # Miko - ambiguous with "shrine maiden"
 "みこ" = "Miko"
 "みこち" = "Mikochi"
@@ -311,6 +316,23 @@
 "すいせい先輩" = "Suisei-senpai"
 "水星さん" = "Suisei-san"
 
+# Reviewed phonetic ASR confusions, scoped by canonical talent and existing
+# honorific/recent-speech evidence. Do not put ordinary homophones here.
+[qwen_name_confusions."兎田ぺこら"]
+"ベコラ" = "ペコラ"
+
+[qwen_name_confusions."大空スバル"]
+"ススバル" = "スバル"
+
+[qwen_name_confusions."白上フブキ"]
+"フプキ" = "フブキ"
+
+[qwen_name_confusions."ラプラス・ダークネス"]
+"ラブラス" = "ラプラス"
+
+[qwen_name_confusions."アイラニ・イオフィフティーン"]
+"イオヒ" = "イオフィ"
+
 [talent_aliases]
 # Maps nicknames to canonical talent names for context resolution
 "すいちゃん" = "星街すいせい"
@@ -320,8 +342,13 @@
 "みこ" = "さくらみこ"
 "ぺこら" = "兎田ぺこら"
 "ぺこちゃん" = "兎田ぺこら"
+"いろは" = "風真いろは"
 "ししろん" = "獅白ぼたん"
 "ぼたん" = "獅白ぼたん"
+"ぼたんちゃん" = "獅白ぼたん"
+"ボタンちゃん" = "獅白ぼたん"
+"スバル" = "大空スバル"
+"かなた" = "天音かなた"
 "わため" = "角巻わため"
 "ねねち" = "桃鈴ねね"
 "こより" = "博衣こより"
@@ -440,7 +467,8 @@
 "火威青" = {}
 
 # Stream topics, enabled when the title or tags contain a "match" word.
-# "asr" words bias speech recognition toward the topic's vocabulary;
+# "asr" words are available to topic-aware recognition consumers (not Qwen's
+# names-only production hint list);
 # "terms" are added to the translation glossary for that stream only.
 [topics.gta6]
 # Only activate character-name candidates for GTA VI, not generic GTA V/HoloGTA.

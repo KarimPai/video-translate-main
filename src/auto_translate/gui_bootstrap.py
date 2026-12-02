@@ -47,13 +47,30 @@ def main() -> int:
         from auto_translate.gui import main as start_gui
         record("PySide6 imported; entering Qt application")
         if "--smoke-test" in sys.argv:
-            from PySide6.QtCore import QTimer
+            from PySide6.QtCore import QSettings, QTimer
             from PySide6.QtWidgets import QApplication
 
             from auto_translate.gui import VideoTranslateWindow
             from auto_translate.gui_runner import discover_project_root
+            root = discover_project_root()
             app = QApplication([])
-            window = VideoTranslateWindow(discover_project_root())
+            preferences = QSettings(
+                str(root / "temp" / "junie-gui-smoke.ini"), QSettings.Format.IniFormat,
+            )
+            window = VideoTranslateWindow(root, preferences=preferences)
+            if "--smoke-ruby-selection" in sys.argv:
+                index = window.asr_backend.findData("ruby-asr")
+                if index < 0:
+                    raise RuntimeError("Packaged GUI does not expose Ruby-ASR")
+                window.asr_backend.setCurrentIndex(index)
+                if (window.asr_backend.currentData() != "ruby-asr"
+                        or not window.asr_model.text().endswith("Ruby-ASR-1.7B-Subtitle-Q8_0.gguf")):
+                    raise RuntimeError("Packaged GUI failed to select the Ruby decoder profile")
+                window.close()
+                window = VideoTranslateWindow(root, preferences=preferences)
+                if window.asr_backend.currentData() != "ruby-asr":
+                    raise RuntimeError("Packaged GUI did not persist the Ruby selection")
+                record("Packaged GUI Ruby-ASR selection and persistence verified")
             window.show()
             QTimer.singleShot(250, app.quit)
             result = app.exec()

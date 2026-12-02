@@ -1805,7 +1805,7 @@ class TestVadConfigPropagation:
             adaptive_pause_ms=200,
             split_pause_min_ms=150,
             split_context_ms=180,
-            fallback_s=1.0,
+            fallback_s=3.0,
             fallback_min_s=2.0,
             fallback_min_db=-45.0,
             model_dir="/custom/model/dir",
@@ -1830,7 +1830,7 @@ class TestVadConfigPropagation:
         assert d["adaptive_pause_ms"] == 200
         assert d["split_pause_min_ms"] == 150
         assert d["split_context_ms"] == 180
-        assert d["fallback_s"] == 1.0
+        assert d["fallback_s"] == 3.0
         assert d["fallback_min_s"] == 2.0
         assert d["fallback_min_db"] == -45.0
         assert d["model_dir"] == "/custom/model/dir"

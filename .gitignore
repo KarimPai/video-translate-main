@@ -57,3 +57,17 @@ assets/
 benchmarks/runs/
 *.webm
 *.m4a
+
+# Local pytest caches and custom test scratch directories
+.pytest_cache/
+/.pytest-*/
+/.pytest_*/
+
+# Private timestamped configuration backups
+/config.toml.backup-*
+
+# Local review data and scratch files (keep curated reference files tracked)
+/benchmarks/reference/working/
+/benchmarks/reference/qwen-review-*/
+/temp/
+/.local-cleanup/

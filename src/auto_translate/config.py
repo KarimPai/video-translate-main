@@ -915,7 +915,7 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
                       qwen_token_min=128, qwen_token_max=1024, qwen_tokens_per_second=80.0)
     if backend_type == "asr" and backend_name == "lfm3-direct":
         from .lfm3_models import DECODER
-        merged.update(model_path=f"models/lfm3-audio/{DECODER}", language="auto",
+        merged.update(model_path=f"models/lfm3-audio/{DECODER}", language="ja",
                       context_size=4096, response_timeout_s=30.0,
                       qwen_context_bias=False, qwen_reliable_decode=True,
                       qwen_recovery_attempts=1, qwen_cache_prompt=False,
@@ -937,6 +937,9 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
                 and "mmproj_path" not in scoped_overrides):
             merged.pop("mmproj_path", None)
         merged.update(scoped_overrides)
+    # LFM3 is a fixed Japanese-to-English translation task, not auto-language ASR.
+    if backend_type == "asr" and backend_name == "lfm3-direct":
+        merged["language"] = "ja"
     # Gemma 4, PLaMo, and Hy-MT3 use their native translation styles.
     if backend_type == "translate" and backend_name in {"gemma4", "plamo", "plamo8b", "hymt3"}:
         merged["style"] = ""

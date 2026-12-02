@@ -1,10 +1,13 @@
 import queue
 import threading
 import time
+from pathlib import Path
 from unittest.mock import Mock
 
+import httpx
 import numpy as np
 
+from auto_translate.asr import qwen3_asr as qwen
 from auto_translate.asr.lfm3_direct import PROMPT, LFM3Direct, complete_sentence_prefix
 from auto_translate.asr.qwen3_asr import Qwen3ASRTruncationError
 from auto_translate.config import AsrConfig, Config, get_backend_config
@@ -18,7 +21,9 @@ from auto_translate.types import Utterance
 def test_lfm3_profile_and_registration():
     profile = get_backend_config(Config(), "asr", "lfm3-direct")
     assert profile["model_path"].endswith("LFM3-Audio-2B-BF16.gguf")
-    assert profile["language"] == "auto"
+    assert profile["language"] == "ja"
+    assert get_backend_config(Config(), "asr", "lfm3-direct",
+                              explicit_overrides={"language": "auto"})["language"] == "ja"
     assert profile["qwen_token_min"] == 256
     assert profile["qwen_token_max"] == 1024
     assert profile["qwen_recovery_attempts"] == 1
@@ -124,3 +129,25 @@ def test_lfm3_partial_after_one_failed_retry():
     assert backend._decode.call_count == 2
     assert backend.last_finish_reason == "length"
     assert backend.last_detected_language == "en"
+
+
+def test_lfm3_japanese_request_uses_translation_prompt_without_asr_prefix(monkeypatch):
+    server = Mock(base_url="http://localhost")
+    server.client.post.return_value = httpx.Response(
+        200, json={"choices": [{"message": {"content": "Let's go!"}, "finish_reason": "stop"}]},
+        request=httpx.Request("POST", "http://localhost"),
+    )
+    monkeypatch.setattr(qwen, "require_gguf", lambda path, label: Path(path))
+    monkeypatch.setattr(qwen, "resolve_executable", Path)
+    monkeypatch.setattr(qwen, "detect_device", lambda *args: "CUDA0")
+    monkeypatch.setattr(qwen, "LlamaServer", lambda **kwargs: server)
+    monkeypatch.setattr(qwen, "check_running", lambda: None)
+    backend = LFM3Direct(AsrConfig(language="ja", model_path="lfm.gguf", mmproj_path="proj.gguf"))
+    try:
+        assert backend.transcribe(np.zeros(16000, dtype=np.float32)) == "Let's go!"
+        payload = server.client.post.call_args.kwargs["json"]
+        assert [msg["role"] for msg in payload["messages"]] == ["system", "user"]
+        assert "Japanese is the fixed source language" in payload["messages"][0]["content"]
+        assert "asr_text" not in str(payload["messages"][0])
+    finally:
+        backend.close()

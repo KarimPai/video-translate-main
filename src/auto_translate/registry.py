@@ -488,7 +488,7 @@ def _lfm3_direct_factory(config: Any, **kwargs: Any) -> Any:
     projector = Path(config.mmproj_path).expanduser() if config.mmproj_path else model.with_name(PROJECTOR)
     validate_pair(model, projector)
     return LFM3Direct(replace(config, model_path=str(model), mmproj_path=str(projector),
-                              language="auto", qwen_context_bias=False, qwen_cache_prompt=False,
+                              language="ja", qwen_context_bias=False, qwen_cache_prompt=False,
                               qwen_reliable_decode=True, qwen_recover_empty_short=False))
 
 

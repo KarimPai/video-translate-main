@@ -286,6 +286,7 @@ backups = 3
 # LFM3 Audio 2B: direct Japanese speech to English subtitles. No MT model.
 # Select asr_backend = "lfm3-direct" in [models].
 [asr.lfm3-direct]
+language = "ja"  # fixed Japanese-to-English task, no ASR language header
 model_path = "models/lfm3-audio/LFM3-Audio-2B-BF16.gguf"
 mmproj_path = "models/lfm3-audio/mmproj-LFM3-Audio-2B-BF16.gguf"
 context_size = 4096

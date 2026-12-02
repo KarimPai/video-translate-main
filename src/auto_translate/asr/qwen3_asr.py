@@ -231,6 +231,7 @@ class Qwen3ASR:
     backend_name = "qwen3-asr"
     display_name = "Qwen3-ASR"
     retain_model_output = False
+    uses_qwen_language_prefix = True
     token_hard_limit = 512
 
     def __init__(self, cfg: AsrConfig, context: str = "") -> None:
@@ -1039,7 +1040,8 @@ class Qwen3ASR:
         # Probes and the mixed-audio recovery pass stay automatic because
         # their purpose is to discover the language.
         mode = getattr(getattr(self, "cfg", None), "language", "auto") if language is None else language
-        forced_prefix = "" if probe else _FORCED_LANGUAGE_PREFIX.get(mode, "")
+        forced_prefix = ("" if probe or not self.uses_qwen_language_prefix
+                         else _FORCED_LANGUAGE_PREFIX.get(mode, ""))
         if forced_prefix:
             messages.append({"role": "assistant", "content": forced_prefix})
 

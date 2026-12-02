@@ -13,6 +13,7 @@ from .qwen3_asr import Qwen3ASR, Qwen3ASRResponseError, Qwen3ASRTruncationError
 log = logging.getLogger(__name__)
 PROMPT = (
     "Translate the following speech from Japanese to English in text form. "
+    "Japanese is the fixed source language. Do not identify or report the language. "
     "Translate all audible dialogue in order, including short replies, without summarizing. "
     "Keep spoken English as English. Use natural concise subtitles without adding facts. "
     "Preserve names and nicknames; do not guess a speaker or gender. "
@@ -70,6 +71,7 @@ class LFM3Direct(Qwen3ASR):
     backend_name = "lfm3-direct"
     display_name = "LFM3 Audio 2B (direct English)"
     direct_english = True
+    uses_qwen_language_prefix = False
     supports_vad_negative_probes = False
     retain_model_output = True
     token_hard_limit = 1024

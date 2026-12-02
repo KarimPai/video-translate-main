@@ -42,3 +42,9 @@ published; no missing words are fabricated. A partial subtitle is not proof of
 complete translation. Explicit noise labels and weak-VAD repeated sound-only
 outputs are filtered conservatively. Actual accuracy and hallucination rates
 still require listening to matched source audio. BF16 and VAD defaults are unchanged.
+
+The source language is fixed to Japanese (`language = "ja"`), including when a
+shared configuration or older LFM3 profile specifies `auto`. The language
+constraint is prompt-based; LFM3 does not use the Qwen Japanese ASR assistant
+prefix or a separate automatic language-classification step. Embedded spoken
+English remains unchanged. This is not a hard acoustic language lock.

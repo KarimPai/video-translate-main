@@ -420,17 +420,37 @@ def _mpv_media_url(ingest: Ingest) -> str:
     return ingest.source.location
 
 
+def _live_buffer_seconds(value: Any) -> float | None:
+    """MPV reports actual demuxed seconds ahead, not configured delay."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0 else None
+
+
+def _live_buffer_ready(value: Any, target_s: float) -> bool:
+    buffered = _live_buffer_seconds(value)
+    return target_s <= 0 or (buffered is not None and buffered >= target_s)
+
+
 @dataclass
 class _LivePlaybackHealth:
     last_position: float | None = None
     progress_at: float | None = None
     healthy_since: float | None = None
+    last_buffer: float | None = None
 
-    def sample(self, position, paused, now):
+    def sample(self, position, paused, now, buffer_s=None, cache_paused=False):
         if paused:
             self.progress_at = self.healthy_since = None
             self.last_position = None
+            self.last_buffer = None
             return None
+        # Rebuffering with a growing cache is progress, not a stalled player.
+        if cache_paused:
+            if buffer_s is not None and (self.last_buffer is None or buffer_s > self.last_buffer + 0.1):
+                self.progress_at = now
+            self.healthy_since = None
+        self.last_buffer = buffer_s
         if self.progress_at is None:
             self.progress_at = now
         if position is not None and position != self.last_position:
@@ -440,9 +460,9 @@ class _LivePlaybackHealth:
                 self.healthy_since = now
             self.last_position = position
             self.progress_at = now
-            if now - self.healthy_since >= 60:
+            if not cache_paused and now - self.healthy_since >= 60:
                 return "healthy"
-        if now - self.progress_at >= 60:
+        if now - self.progress_at >= 45:
             return "stalled"
         return None
 
@@ -502,6 +522,7 @@ class MpvOutput:
         self._last_live_sample_at: float | None = None
         self._clock_generation: int | None = None
         self._live_clock_discontinuity = False
+        self._last_good_live_source_s: float | None = None
         # Pause ownership: track who initiated the pause so auto-pause doesn't
         # become a permanent user-pause that blocks auto-resume.
         # "none" = playing, "user" = manual pause, "auto" = VOD buffer pause
@@ -551,7 +572,10 @@ class MpvOutput:
             # Keep a modest forward/backward demux cache for the direct
             # YouTube video stream.
             "--cache=yes",
-            "--demuxer-readahead-secs=120",
+            # Native MPV cache recovery must replenish media, not wait for ASR.
+            *(["--cache-pause=yes", f"--cache-pause-wait={max(1.0, cfg.delay_s):g}"]
+              if ingest.source.live and ingest.video_out else []),
+            f"--demuxer-readahead-secs={max(120.0, cfg.delay_s + 5):g}" if ingest.source.live else "--demuxer-readahead-secs=120",
             f"--demuxer-max-bytes={cfg.live_forward_cache_mib}MiB" if ingest.source.live else "--demuxer-max-bytes=128MiB",
             f"--demuxer-max-back-bytes={cfg.live_back_cache_mib}MiB" if ingest.source.live else "--demuxer-max-back-bytes=32MiB",
             # Start near the HLS live edge, matching FFmpeg's normal -3.
@@ -604,6 +628,8 @@ class MpvOutput:
 
             properties = ("time-pos", "pause", "paused-for-cache", "eof-reached",
                           "video-params", "video-codec", "hwdec-current")
+            if ingest.source.live:
+                properties += ("demuxer-cache-duration", "avsync")
             if cfg.window_id:
                 properties += ("volume", "mute")
             for observer, prop in enumerate(properties, start=1):
@@ -1255,6 +1281,7 @@ class MpvOutput:
         self._last_live_sample_at = None
         self._clock_generation = None
         self._live_clock_discontinuity = False
+        self._last_good_live_source_s = None
         current_pos = self.ipc.get("time-pos")
         # An HLS live clock may initially report 0 (or a placeholder) and
         # jump to the playlist's multi-hour media PTS after file-loaded.
@@ -1288,6 +1315,8 @@ class MpvOutput:
 
         paused = True
         live_health = _LivePlaybackHealth()
+        live_buffer_deadline = time.monotonic() + max(90.0, self.cfg.delay_s + 60.0) if self.ingest.source.live else None
+        av_drift_since = None
         # Allow sufficient time for model loading and first-utterance translation.
         # A cold-start model may take 10-30s to load; 3x the lead provides margin
         # without blocking the user indefinitely (they can manually unpause).
@@ -1311,6 +1340,18 @@ class MpvOutput:
                 unpause_at is not None
                 and time.monotonic() >= unpause_at
             )
+
+            live_cache_s = None
+            if self.ingest.source.live and self.ingest.video_out:
+                live_cache_s = _live_buffer_seconds(self.ipc.get("demuxer-cache-duration"))
+                if paused and unpause_at is not None:
+                    should_unpause = should_unpause and _live_buffer_ready(live_cache_s, self.cfg.delay_s)
+                    if (not should_unpause and self._pause_owner != "user"
+                            and live_buffer_deadline is not None and time.monotonic() >= live_buffer_deadline):
+                        log.warning("Live startup buffer unavailable (%.1fs target, actual=%s); recovering",
+                                    self.cfg.delay_s, live_cache_s)
+                        self._recover_video_stream()
+                        return
 
             if paused and unpause_at is None:
                 should_unpause = self._translation_ready()
@@ -1418,9 +1459,26 @@ class MpvOutput:
                 # wait timeout so the video buffers briefly before resuming.
                 vod_wait_until = time.monotonic() + lead
             if self.ingest.source.live and self.ingest.video_out:
-                health = live_health.sample(pos, paused or mpv_paused is True, time.monotonic())
+                cache_paused = self.ipc.get("paused-for-cache") is True
+                sampled_at = time.monotonic()
+                health = live_health.sample(pos, paused or mpv_paused is True, sampled_at,
+                                            live_cache_s, cache_paused)
+                avsync = self.ipc.get("avsync")
+                avsync = float(avsync) if isinstance(avsync, (int, float)) and not isinstance(avsync, bool) and math.isfinite(avsync) else None
+                update_metrics(playback={"live_buffer_s": live_cache_s, "avsync_s": avsync})
+                if (not paused and mpv_paused is not True and not cache_paused
+                        and avsync is not None and abs(avsync) > 0.75):
+                    if av_drift_since is None:
+                        av_drift_since = sampled_at
+                    elif sampled_at - av_drift_since >= 5.0:
+                        log.warning("Persistent MPV A/V drift %.3fs; recovering shared session", avsync)
+                        record_event("live_avsync_recovery", avsync_s=avsync, generation=self.ingest.generation)
+                        self._recover_video_stream()
+                        return
+                else:
+                    av_drift_since = None
                 if health == "stalled":
-                    log.error("Live MPV clock stalled for 60s; restarting shared session")
+                    log.error("Live MPV clock/cache stalled for 45s; restarting shared session")
                     recovered = self._recover_video_stream()
                     if not recovered:
                         return
@@ -1462,6 +1520,8 @@ class MpvOutput:
 
                 if aligned:
                     self._now = self._source_time_from_mpv(float(pos))
+                    if self.ingest.source.live and self._now is not None:
+                        self._last_good_live_source_s = self._now
                     if not self.ingest.source.live:
                         self.ingest.set_playback_position(self._now)
                     if self.ingest.source.duration is not None:
@@ -1508,6 +1568,10 @@ class MpvOutput:
             return False
 
         restart_at = self._now
+        if restart_at is None and self.ingest.source.live:
+            # Clock invalidation clears _now before recovery; retain the last
+            # verified source position instead of jumping to the session origin.
+            restart_at = getattr(self, "_last_good_live_source_s", None)
         if restart_at is None:
             restart_at = self.ingest.source.start_s
 

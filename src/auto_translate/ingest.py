@@ -46,6 +46,14 @@ class _QuietHLSHandler(http.server.SimpleHTTPRequestHandler):
 
 CHUNK_SAMPLES = 4096
 PCM_READ_TIMEOUT_S = 60.0
+LIVE_HLS_SEGMENT_RETRIES = 4
+LIVE_HLS_RETAIN_SEGMENTS = 90
+LIVE_VIDEO_STALL_S = 35.0
+
+
+def _is_hls_url(url: str) -> bool:
+    path = urlparse(url).path.lower()
+    return ".m3u8" in path or "/hls_" in path or "/hls/" in path
 
 
 def _vod_eof_tolerance_s(duration_s: float, *, remote: bool = False) -> float:
@@ -580,7 +588,7 @@ class Ingest:
 
         threading.Thread(
             target=self._read_stderr,
-            args=(proc.stderr, session, False),
+            args=(proc.stderr, session, False, proc),
             name="ffmpeg-video-log",
             daemon=True,
         ).start()
@@ -659,6 +667,15 @@ class Ingest:
                 if start_s:
                     ffmpeg += ["-ss", f"{start_s:.3f}"]
 
+            if src.live:
+                # Do not silently skip an HLS segment on its first failed open.
+                # Keep protocol retries bounded so the writer watchdog can recover.
+                ffmpeg += ["-rw_timeout", "10000000",
+                           "-reconnect_on_network_error", "1",
+                           "-reconnect_on_http_error", "429,500,502,503,504"]
+                if _is_hls_url(url):
+                    ffmpeg += ["-seg_max_retry", str(LIVE_HLS_SEGMENT_RETRIES)]
+
             # Retry transient HTTP/HLS segment connection failures before
             # allowing the video sender process to exit.
             ffmpeg += [
@@ -690,8 +707,9 @@ class Ingest:
             # Live sessions retain a bounded rolling cache; VOD sessions keep
             # every fragment so backward seeking within the session is possible.
             hls_options += [
-                "-hls_list_size", "30",
-                "-hls_flags", "delete_segments+independent_segments",
+                "-hls_list_size", str(LIVE_HLS_RETAIN_SEGMENTS),
+                "-hls_delete_threshold", "5",
+                "-hls_flags", "delete_segments+temp_file+independent_segments",
             ]
         else:
             hls_options += [
@@ -705,7 +723,8 @@ class Ingest:
             quality = (["-preset", "p1", "-rc", "vbr", "-cq", "16", "-b:v", "0"]
                        if self._video_encoder == "h264_nvenc" else ["-preset", "veryfast", "-crf", "20"])
             video_options = [
-                "-vf", "setpts=N/(FRAME_RATE*TB)", "-c:v", self._video_encoder, *quality,
+                # Preserve source PTS gaps; frame-count retiming can desync copied audio.
+                "-c:v", self._video_encoder, *quality,
                 "-fps_mode", "passthrough", "-force_key_frames", "expr:gte(t,n_forced*2)",
             ]
         return ffmpeg + [
@@ -795,6 +814,7 @@ class Ingest:
         stream: IO[bytes],
         session: int,
         capture_pts: bool = True,
+        video_proc: subprocess.Popen | None = None,
     ) -> None:
         """Consume timestamp evidence privately and retain warning diagnostics."""
         receiver_gone = False
@@ -809,8 +829,11 @@ class Ingest:
             # FFmpeg emits a progress heartbeat when transcoding fallback video.
             if not capture_pts and line.startswith("out_time_us=") and line != last_output_time:
                 last_output_time = line
-                with self._video_progress_lock:
-                    self._video_progress_at = time.monotonic()
+                # A retired writer may still emit stderr after recovery.
+                with self._proc_lock:
+                    if video_proc is self._video_proc and not self._stopped:
+                        with self._video_progress_lock:
+                            self._video_progress_at = time.monotonic()
                 continue
 
             receiver_gone |= any(
@@ -945,7 +968,7 @@ class Ingest:
                 continue
 
             stalled_for = time.monotonic() - progress_at
-            if stalled_for >= 60.0 and self.source.live:
+            if stalled_for >= LIVE_VIDEO_STALL_S and self.source.live:
                 with self._proc_lock:
                     if self._video_proc is proc and not self._stopped:
                         log.error("Live HLS output stalled for %.1fs", stalled_for)
@@ -965,7 +988,7 @@ class Ingest:
         returncode = proc.poll()
         with self._proc_lock:
             current = self._video_proc is proc
-        if current and returncode not in (None, 0):
+        if current and (returncode not in (None, 0) or (self.source.live and returncode == 0)):
             log.error(
                 "FFmpeg video sender exited with code %s; requesting MPV stream recovery",
                 returncode,
@@ -1111,6 +1134,14 @@ class Ingest:
                 while True:
                     try:
                         read_failed = self._read_session(out_q)
+                    except CancelledError:
+                        # Cancellation can occur before _read_session enters its PCM loop.
+                        if self._stopped or stopping.is_set():
+                            return
+                        if generation != self.generation:
+                            read_failed = False
+                        else:
+                            raise
                     except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
                         if not self.source.live:
                             raise

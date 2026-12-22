@@ -35,6 +35,18 @@ weights are not bundled or executed on the development machine.
 
 ## Haas-ja-v1.5 (after maintenance)
 
+For an existing private configuration, close Video Translate and run:
+
+```powershell
+git pull --ff-only origin main
+uv run --no-sync python scripts/update_config_haas15.py
+```
+
+This explicitly selects Haas 1.5 in the local config and saved GUI preference,
+updates project-local pinned llama.cpp paths, and creates an ignored backup.
+The private config is never committed to GitHub. Custom translation model
+paths, tuning, and other settings are preserved.
+
 Select **Haas — v1.5** in the ASR dropdown (CLI: `--asr-backend haas15`).
 The original Haas and the DeNA Dialogue model remain selectable. The new
 profile uses the upgraded speech.cpp runtime and its Q6_K model by default:

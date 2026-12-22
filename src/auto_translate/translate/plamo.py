@@ -384,7 +384,7 @@ class PlamoTranslator:
             return template
         # Check in the models/plamo3 directory
         plamo_dir = model_dir.parent / "plamo3"
-        if plamo_dir.is_dir() and "0.8b" not in self.model.name.casefold():
+        if plamo_dir.is_dir():
             template = plamo_dir / "chat_template.jinja"
             if template.is_file():
                 return template

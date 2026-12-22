@@ -41,10 +41,6 @@ diagnostics = [
 gui = [
     { name = "pyside6" },
 ]
-kanaria = [
-    { name = "kaldi-native-fbank" },
-    { name = "onnxruntime" },
-]
 ruby-prep = [
     { name = "filelock" },
     { name = "safetensors" },
@@ -67,17 +63,15 @@ requires-dist = [
     { name = "filelock", marker = "extra == 'ruby-prep'", specifier = ">=3" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "huggingface-hub", specifier = ">=0.34.0" },
-    { name = "kaldi-native-fbank", marker = "extra == 'kanaria'", specifier = ">=1.21" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "nvidia-ml-py", marker = "extra == 'diagnostics'", specifier = ">=12.560.30,<14" },
-    { name = "onnxruntime", marker = "extra == 'kanaria'", specifier = ">=1.32.0,<2" },
     { name = "onnxruntime", marker = "extra == 'vad'", specifier = ">=1.32.0,<2" },
     { name = "pyside6", marker = "extra == 'gui'", specifier = ">=6.8,<7" },
     { name = "safetensors", marker = "extra == 'ruby-prep'", specifier = "==0.8.0" },
     { name = "silero-vad-lite", specifier = ">=0.4.0" },
     { name = "yt-dlp", extras = ["default"], specifier = "==2026.12.12" },
 ]
-provides-extras = ["gui", "diagnostics", "asr", "vad", "kanaria", "ruby-prep"]
+provides-extras = ["gui", "diagnostics", "asr", "vad", "ruby-prep"]
 
 [package.metadata.requires-dev]
 ci = [
@@ -671,50 +665,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/01/e1/2069291243c926a2ff1cd706c7f3eeb9b62144bf60f77c9fb9ff2fb26bd3/iniconfig-2.3.1.tar.gz", hash = "sha256:67f4b9c50da0dedf52af349e7749a80a9057a5031199791b906c3bb3ae878960", size = 21209, upload-time = "2026-10-06T22:48:38.076Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/56/43/4ca9e49d27a1fcf6bece6f6aec0ea46bb9112489b93d4b688fb415457bdb/iniconfig-2.3.1-py3-none-any.whl", hash = "sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7", size = 7552, upload-time = "2026-10-06T22:48:36.959Z" },
-]
-
-[[package]]
-name = "kaldi-native-fbank"
-version = "1.24.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a4/fe/92e19dd18550519d9b72bd44f51c016e6404d221aba441cc028ede6f04ba/kaldi_native_fbank-1.24.0.tar.gz", hash = "sha256:b804c9044b66e14541a9395f88417d4b4a4a9e6830784e98441ca894f98c334b", size = 198965, upload-time = "2026-12-15T07:09:35.443Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/83/d2/850613cfb0392af120bc6bdbe788d8d5064c2974855a46c06c67865bf81a/kaldi_native_fbank-1.24.0-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:d927951edd5df70aa4b425edd47cc23a4a5fd8d0996eae2a381220046bc3bad9", size = 845503, upload-time = "2026-12-15T07:06:11.723Z" },
-    { url = "https://files.pythonhosted.org/packages/33/77/e58a4f4ae3525c8ffbd1e4a605570b2367bd067635a48472a712d99ee597/kaldi_native_fbank-1.24.0-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:0b832b3be45d15c77a6892568dd9cb6e5301de88f025170d7be755c49868175b", size = 482324, upload-time = "2026-12-15T07:10:16.64Z" },
-    { url = "https://files.pythonhosted.org/packages/93/b9/b0e887cf54c713b121e7791722dd046151861a0682405d56a06a8138995b/kaldi_native_fbank-1.24.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:338528bae4f46999989e66e09ef3ed7cbeec0b6adb2d92707927a864ea1b4000", size = 449561, upload-time = "2026-12-15T07:12:35.342Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/a5/d0a4a46f58d983e1745429e4708eb1298572f6d1d4570e2c7bd691f2b567/kaldi_native_fbank-1.24.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:d247a08ed5ca151931e34d1a972258ac1ac068dd62d9db55abb746160fca6f92", size = 507655, upload-time = "2026-12-15T07:09:44.79Z" },
-    { url = "https://files.pythonhosted.org/packages/29/da/ee74225c5c2ce3e872481f11f41d7142af976dcf12fbb06ace5e995844cd/kaldi_native_fbank-1.24.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:7ed85b42d624f909448a7608b9722f7d5461af402ff6f794c1c8cfcb405c0cf1", size = 549880, upload-time = "2026-12-15T07:08:41.587Z" },
-    { url = "https://files.pythonhosted.org/packages/34/a1/8487e3f3169d7173821b7114ed3ec0255d39a0f2ad4b7fbd4b757dc71b30/kaldi_native_fbank-1.24.0-cp312-cp312-manylinux_2_34_armv7l.manylinux_2_35_armv7l.whl", hash = "sha256:c8bd190dbe7b57565e87697499ccbee8014d1419ed245c598e9818086ee6e528", size = 424487, upload-time = "2026-12-15T07:36:39.245Z" },
-    { url = "https://files.pythonhosted.org/packages/f4/c3/f6d21fc6335d16231c81d41ac68872db99475c3c75a66eee0495199799ea/kaldi_native_fbank-1.24.0-cp312-cp312-win32.whl", hash = "sha256:e35bb6fbd23c26defeb79e6d2c6afc2c448edc20fdbd6fa21b30a6507259d011", size = 377935, upload-time = "2026-12-15T07:11:00.523Z" },
-    { url = "https://files.pythonhosted.org/packages/83/d1/6529d8dad19790555f04985d88a00f0cf6c6d830e2b303a0dd4221fed85b/kaldi_native_fbank-1.24.0-cp312-cp312-win_amd64.whl", hash = "sha256:0dc3d9358d6cf43572b54f0af7cbdd9d1475b8c253ec7910e5050eab5e45642a", size = 435977, upload-time = "2026-12-15T07:06:06.357Z" },
-    { url = "https://files.pythonhosted.org/packages/c4/ec/469c7fd16e264066c87e815a28098d1529e8de93ff9250be0c71b3122611/kaldi_native_fbank-1.24.0-cp312-cp312-win_arm64.whl", hash = "sha256:0771886b7390e2c8eff2a527d9300c0f18c1afc8e6e935cdefff5c8e5b29dfc8", size = 407402, upload-time = "2026-12-15T07:07:03.957Z" },
-    { url = "https://files.pythonhosted.org/packages/d7/7c/ae93cd802ad669f4f6caae66c29e300160c1c030115c47c0a817e9791cce/kaldi_native_fbank-1.24.0-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:a3edd69a38da772c8fc37cffb8a1e2cad612c94778aa55f7335d86f08bd10ef2", size = 845715, upload-time = "2026-12-15T09:02:33.266Z" },
-    { url = "https://files.pythonhosted.org/packages/5b/89/da0f29723fcf4b0296e0a5a6612ff33d24bc318309e946cf018b25b56c7d/kaldi_native_fbank-1.24.0-cp313-cp313-macosx_10_15_x86_64.whl", hash = "sha256:13dc426a66986d899637c73b72a9981ec01a1f26b0de93456a6b1e5eed11226d", size = 482397, upload-time = "2026-12-15T07:57:18.52Z" },
-    { url = "https://files.pythonhosted.org/packages/ad/83/68464b9829c72c9d20f1787b312694504147ee70e584e29aecef2d7902f6/kaldi_native_fbank-1.24.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:9adee7793abc2df1224e22aef6ad25f1634767d5221e2fd56af5f73e9da0520d", size = 449706, upload-time = "2026-12-15T07:12:01.04Z" },
-    { url = "https://files.pythonhosted.org/packages/8a/67/4649993e516632b05aa671b1b4e8a99120f0235fec67305c7e3bfe5263e2/kaldi_native_fbank-1.24.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:83b165a989f14b893fa807c60e21c93ec0f406babd00684dcdedb536ee8027c5", size = 508762, upload-time = "2026-12-15T07:06:32.512Z" },
-    { url = "https://files.pythonhosted.org/packages/f4/e3/34ec1da040ef46d49bb94fc00f83b4ad762a7097911fd58aaf1bbbb2214e/kaldi_native_fbank-1.24.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b25170a262ef8ad7b44becad69d0f7971894f18e2fc56774a6a47e014b3a6ba8", size = 549648, upload-time = "2026-12-15T07:10:33.468Z" },
-    { url = "https://files.pythonhosted.org/packages/72/92/27897b6ea94c8a03b140604045acddd2554748477170b9825a3303ab7af6/kaldi_native_fbank-1.24.0-cp313-cp313-manylinux_2_34_armv7l.manylinux_2_35_armv7l.whl", hash = "sha256:8ab16468a3edf78c6b98a2423ebd9a72deba9d292ccb58e1771292d3fe7bc1d8", size = 424434, upload-time = "2026-12-15T07:54:03.623Z" },
-    { url = "https://files.pythonhosted.org/packages/17/ed/00f55cd7ce6d26740da1bcee19dfd8066d0c698e5a499fba3bf778087ef4/kaldi_native_fbank-1.24.0-cp313-cp313-win32.whl", hash = "sha256:a36ac045c6f9bfe52f1da89c09fd0e7914fc9ba5748ab28a0f6c5751dcbe4516", size = 377753, upload-time = "2026-12-15T07:08:49.448Z" },
-    { url = "https://files.pythonhosted.org/packages/4f/32/9b1b6f7f2e6e9890df18a875d3d874478677eb4d5e725f2e23bfc5ce7d41/kaldi_native_fbank-1.24.0-cp313-cp313-win_amd64.whl", hash = "sha256:0eec30bbf6bd43645399dbe5f44080184ebead843bd91549f7e92cbaa2eb7772", size = 435952, upload-time = "2026-12-15T07:06:19.74Z" },
-    { url = "https://files.pythonhosted.org/packages/d0/fd/cc030bebbcb36078423730acc1890b7af5609f58770d9028e447a61b93d3/kaldi_native_fbank-1.24.0-cp313-cp313-win_arm64.whl", hash = "sha256:6a53dd7674633cc8a9ab8b30f3de6591c9f5d4c78580dfb92cba35627248fa3c", size = 407400, upload-time = "2026-12-15T07:06:37.344Z" },
-    { url = "https://files.pythonhosted.org/packages/33/bc/2cadc4f6a492b4e54e33f066c1960fce5c6fcd3fa46bd6b4a9a6b3092165/kaldi_native_fbank-1.24.0-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:ca8b8a4f38bf9bc9ee2362f0208f3f6520aceb1b8dd5f5c0da264d7dcd272fc3", size = 846553, upload-time = "2026-12-15T07:53:54.548Z" },
-    { url = "https://files.pythonhosted.org/packages/1b/20/96558128ec7367fba7e978e2ae52050976c13b28a6407e6cc10159ea85e2/kaldi_native_fbank-1.24.0-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:7d562074b37dc6a937c42f965bbd2cbaee9799cca93b76e4f996c6b1bfd4edae", size = 482375, upload-time = "2026-12-15T07:49:47.444Z" },
-    { url = "https://files.pythonhosted.org/packages/3a/ec/6496155a4dcbfeb33cac2bc661fdd9000af870e1215b0bf1790719979f93/kaldi_native_fbank-1.24.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:438f5ea0d135d2454fba1e9337898ba83e58edfb1f25a0262b7d9c4456bf6211", size = 450682, upload-time = "2026-12-15T07:09:37.11Z" },
-    { url = "https://files.pythonhosted.org/packages/17/78/c7f2d04f6bf29108bd99caf4029ef09b261948305abca3bff2b1d4e87ba5/kaldi_native_fbank-1.24.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:dfa1d1603b577516f9ead07c2d380d6bb1747479f1ca92de2a29d73e696eaead", size = 510437, upload-time = "2026-12-15T07:09:51.825Z" },
-    { url = "https://files.pythonhosted.org/packages/ab/08/e378b61e1839ea5bed3075163a97a940576f1e0c211d7d6ef8ced766d4e6/kaldi_native_fbank-1.24.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:2c7d20f738dc614291a83d9e86072a2efd316cb9bdc0a0431c871ea5602a6461", size = 550539, upload-time = "2026-12-15T07:09:33.645Z" },
-    { url = "https://files.pythonhosted.org/packages/46/10/590888f01d224e86da411ec4426e0b49a209669703c82e8e2b233a83b737/kaldi_native_fbank-1.24.0-cp314-cp314-manylinux_2_34_armv7l.manylinux_2_35_armv7l.whl", hash = "sha256:027c0003ba1f111ff63754706744311347e4c7175058442f01f94115ae5ce55c", size = 423982, upload-time = "2026-12-15T07:54:18.093Z" },
-    { url = "https://files.pythonhosted.org/packages/a0/c6/e2b1ac1ac3531cd280db8eb2c1d1714ac0dd04d94df1b2c32fbd29b34614/kaldi_native_fbank-1.24.0-cp314-cp314-win32.whl", hash = "sha256:886168146c621862aad7754ff89f55674d2c62c4bc67667641dbc44422385c51", size = 383621, upload-time = "2026-12-15T07:09:43.634Z" },
-    { url = "https://files.pythonhosted.org/packages/a5/77/4fb32b161b488ab027bf8a8f1e7176f9d8ba070d3dc44b2b441be03217cb/kaldi_native_fbank-1.24.0-cp314-cp314-win_amd64.whl", hash = "sha256:de8bcf562d3db9a3cf99a3701773ba3a5484f24c94a862a15f507fa781517a86", size = 445109, upload-time = "2026-12-15T07:05:23.1Z" },
-    { url = "https://files.pythonhosted.org/packages/24/1b/189bcdc63db002739513af4e7a81a56424cd91c6ee08aff5594f4c431fbf/kaldi_native_fbank-1.24.0-cp314-cp314-win_arm64.whl", hash = "sha256:bf1efe00fc58f5db325f7a8af4661474cada697e63f5db3c10de5d548ecec526", size = 417322, upload-time = "2026-12-15T07:06:28.472Z" },
-    { url = "https://files.pythonhosted.org/packages/dc/02/296c055afb24c89daeb0a992bedfef14363dcea3694a83af3318cd53676c/kaldi_native_fbank-1.24.0-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:99f2d42467ad6d801bc8c0d43b283974b2b95ea838aada94804eaf8154da3164", size = 846545, upload-time = "2026-12-15T07:36:25.942Z" },
-    { url = "https://files.pythonhosted.org/packages/72/7f/0dab22cc3b1f5eba1222ba276b32d5f48571a8baf4e8b4612dde3a144afb/kaldi_native_fbank-1.24.0-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:fb82a61a3782247672cb9c5681203bad3d5ec67fd60da94703d3db5421b4e9cf", size = 482365, upload-time = "2026-12-15T08:44:45.679Z" },
-    { url = "https://files.pythonhosted.org/packages/3a/b9/6699d6c8200af7b235ed386c09885fbeed99c11c7e31d394a722b9c3c5aa/kaldi_native_fbank-1.24.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:8a711b79c1e1d844700f81881d179ce0397fe7cfc3bedb7b889f260680734ad3", size = 450692, upload-time = "2026-12-15T07:39:17.722Z" },
-    { url = "https://files.pythonhosted.org/packages/d8/45/905975b8ed4a8096133e09ff11fb39e2ef0b4a786162dbaa21082795a5aa/kaldi_native_fbank-1.24.0-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:0c479d606297f02298f630301fb2a69080c110df540c2c2748eacda17c364ebd", size = 510442, upload-time = "2026-12-15T07:10:03.97Z" },
-    { url = "https://files.pythonhosted.org/packages/19/ad/f36adf3815f2aaf7044d886a77e364835ccee4400d2e7ef0ae1e24358d13/kaldi_native_fbank-1.24.0-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:c36cb6a395d4bc79a955aa63be011c7ff4fe7a10bfea200c03ea1366d988ee69", size = 550543, upload-time = "2026-12-15T07:09:41.85Z" },
-    { url = "https://files.pythonhosted.org/packages/74/64/052e2041d5969dd16544fe6464a0ab4535336bfb943d8056386276fcd5b8/kaldi_native_fbank-1.24.0-cp315-cp315-manylinux_2_34_armv7l.manylinux_2_35_armv7l.whl", hash = "sha256:fc45479d5a90fbc085b0612c757924c350431576df9de56f2d10b858b2516d75", size = 423986, upload-time = "2026-12-15T07:54:15.69Z" },
-    { url = "https://files.pythonhosted.org/packages/fe/f9/9e629e7f310562fac7f55169c1ab0d0f3089654b5fce4bfd97ec3e38dade/kaldi_native_fbank-1.24.0-cp315-cp315-win32.whl", hash = "sha256:8bf1ff77be00ff0ec6549ad3b25cff9d30a55889f20e653930a31f59e6065193", size = 383617, upload-time = "2026-12-15T07:09:24.507Z" },
-    { url = "https://files.pythonhosted.org/packages/75/eb/6b8fd6b644c896d458351a46521b26c5b86d06ad1a97b127f51db0f2523f/kaldi_native_fbank-1.24.0-cp315-cp315-win_amd64.whl", hash = "sha256:00b620403b2bc9131b21386d4691f477094464c28dfdd54d41de86bb3f23841e", size = 445092, upload-time = "2026-12-15T07:06:04.257Z" },
-    { url = "https://files.pythonhosted.org/packages/30/fc/da0d599d463c47dd8e9480ce5edf123b7fd22b941d22cf779e8195aa9d74/kaldi_native_fbank-1.24.0-cp315-cp315-win_arm64.whl", hash = "sha256:1765ba9652548ba8e67a55345b1c3d68631218c8a17ca67b4b13a5140cc059cd", size = 417329, upload-time = "2026-12-15T07:06:44.729Z" },
 ]
 
 [[package]]

@@ -744,8 +744,8 @@ def load_config(path: Path) -> Config:
     # but [asr] creates data["asr"] with common keys. Extract profiles from subtables.
     asr_profiles = {}
     translate_profiles = {}
-    known_asr_profiles = {"haas", "haas15", "haas-dialogue", "nemotron-dialogue", "kanaria", "qwen3-asr", "ruby-asr", "whisper", "lfm3-direct"}
-    known_translate_profiles = {"gemma4", "plamo", "plamo08b", "plamo8b", "hymt", "hymt3"}
+    known_asr_profiles = {"haas", "haas15", "haas-dialogue", "qwen3-asr", "ruby-asr", "whisper", "lfm3-direct"}
+    known_translate_profiles = {"gemma4", "plamo", "plamo8b", "hymt", "hymt3"}
     
     # Check for top-level keys like "asr.qwen3-asr" (non-standard but possible)
     for key in list(data.keys()):
@@ -923,19 +923,6 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
         merged["model_path"] = HAAS_DIALOGUE_MODEL_PATH
         merged["haas_dialogue_recovery"] = True
 
-    if backend_type == "asr" and backend_name == "nemotron-dialogue":
-        for key in ("speech_server_path", "server_path", "cuda_device", "threads"):
-            if key in cfg.asr_profiles.get("haas", {}):
-                merged[key] = cfg.asr_profiles["haas"][key]
-        merged.update(model_path="nemotron-3.5-asr-streaming-0.6b-ja-dialogue",
-                      haas_keywords=[], haas_context_keywords=[], haas_noise_reduction="",
-                      haas_dialogue_recovery=False)
-    if backend_type == "asr" and backend_name == "kanaria":
-        merged.update(model_path="models/kanaria/onnx/v1_0", cuda_device=-1,
-                      threads=4, context_retry_limit=0)
-    if backend_type == "translate" and backend_name == "plamo08b":
-        merged.update(gpu_layers=-1, context_size=4096, parallel_slots=1,
-                      adaptive_output_tokens=True)
     # Apply Tencent's sampling settings with a shorter subtitle output budget.
     # A backend profile can override these, and explicit CLI overrides still win.
     if backend_type == "translate" and backend_name == "hymt3":
@@ -987,7 +974,7 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
     if backend_type == "asr" and backend_name == "lfm3-direct":
         merged["language"] = "ja"
     # Gemma 4, PLaMo, and Hy-MT3 use their native translation styles.
-    if backend_type == "translate" and backend_name in {"gemma4", "plamo", "plamo08b", "plamo8b", "hymt3"}:
+    if backend_type == "translate" and backend_name in {"gemma4", "plamo", "plamo8b", "hymt3"}:
         merged["style"] = ""
     return merged
 

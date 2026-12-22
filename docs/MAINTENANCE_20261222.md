@@ -1,10 +1,10 @@
-# December 22 maintenance and optional models
+# December 22 maintenance and Haas 1.5
 
 Run from the repository on Windows x64:
 
 ```powershell
 git pull --ff-only origin main
-uv sync --locked --extra gui --extra diagnostics --extra asr --extra vad --extra kanaria
+uv sync --locked --extra gui --extra diagnostics --extra asr --extra vad
 uv run --no-sync python scripts/install_windows_runtimes.py
 ```
 
@@ -20,47 +20,6 @@ Python lock: yt-dlp 2026.12.12, EJS 0.9.0, CTranslate2 4.9.4 and huggingface-hub
 2.8.0. PySide6, Whisper, Silero and ONNX Runtime were already current at review.
 MPV 0.42.0 is available externally from the official MPV release; the local
 installed MPV/FFmpeg/Deno versions are not controlled by this source tree.
-
-## Optional PLaMo 0.8B
-
-Download the official GGUF and matching template into their own directory:
-
-```powershell
-uv run --no-sync hf download pfnet/plamo-3-translate-0.8b-GGUF plamo-3-translate-0.8b-Q4_K_M.gguf chat_template.jinja --local-dir models/plamo08b
-```
-
-Select PLaMo 3 Translate 0.8B or use [translate.plamo08b] model_path. Separate
-discovery avoids confusing 0.8B and 8B. Optional adaptive_output_tokens starts
-short captions with a smaller cap; the existing bounded retry remains.
-Hy-MT3 and Granite quality upgrades were intentionally not pursued.
-
-## Optional Kanaria CPU ASR
-
-```powershell
-uv run --no-sync hf download Parakeet-Inc/kanaria onnx/v1_0/encoder.q8.onnx onnx/v1_0/decoder.onnx onnx/v1_0/joiner.onnx onnx/v1_0/tokens.txt onnx/v1_0/model.json --revision v1.0 --local-dir models/kanaria
-```
-
-Select Kanaria — CPU. It uses optional CPU ONNX Runtime and Kaldi filterbanks,
-greedy RNN-T decoding, per-utterance state, and cancellation with ONNX
-RunOptions. The default encoder is INT8 and provider CPU only. No external
-Python example is executed and no GPU model is loaded. Install --extra kanaria.
-Set [asr.kanaria] model_path to the directory containing the four required files.
-The first real Windows decode of downloaded weights is not established by unit
-tests.
-
-## Optional Nemotron Japanese Dialogue
-
-Select Nemotron 3.5 — JA Dialogue with speech.cpp 0.20.0; its built-in model name
-is `nemotron-3.5-asr-streaming-0.6b-ja-dialogue`. Or pull it in advance:
-
-```powershell
-.runtime/speech-0.20.0/speech.exe pull nemotron-3.5-asr-streaming-0.6b-ja-dialogue
-```
-
-The existing utterance-based speech-server interface, safety filters, and
-seek/recovery paths are shared; no Haas-only vocabulary or enhancement fields
-are sent. This does not yet provide incremental partial subtitles. The default
-selected models remain unchanged.
 
 ## Optimizations
 

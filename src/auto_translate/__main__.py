@@ -431,13 +431,10 @@ def _main(resources: ExitStack) -> None:
     if asr_backend_name == "whisper":
         from .asr.whisper_turbo import WhisperError
         expected_asr_errors += (WhisperError,)
-    elif asr_backend_name in {"haas", "haas15", "haas-dialogue", "nemotron-dialogue"}:
+    elif asr_backend_name in {"haas", "haas15", "haas-dialogue"}:
         from .asr.haas import HaasError
         from .speech_server import SpeechServerError
         expected_asr_errors += (HaasError, SpeechServerError)
-    if asr_backend_name == "kanaria":
-        from .asr.kanaria import KanariaError
-        expected_asr_errors += (KanariaError,)
     try:
         asr = registry.create_backend("asr", asr_backend_name, asr_profile,
                                       context=stream_context.recognition_text(),
@@ -657,7 +654,7 @@ def _load_translator(cfg, glossary, stream_context, budget, log, registry,
 
     # Resolve the installed model BEFORE computing GPU layer allocation.
     # The factory also resolves paths for callers that bypass _load_translator.
-    if translate_backend_name in ("plamo", "plamo08b", "plamo8b"):
+    if translate_backend_name in ("plamo", "plamo8b"):
         try:
             resolved_path = resolve_local_plamo_model_path(
                 translate_backend_name, translate_profile.get("model_path", "")

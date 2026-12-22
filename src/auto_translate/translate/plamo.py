@@ -384,7 +384,7 @@ class PlamoTranslator:
             return template
         # Check in the models/plamo3 directory
         plamo_dir = model_dir.parent / "plamo3"
-        if plamo_dir.is_dir():
+        if plamo_dir.is_dir() and "0.8b" not in self.model.name.casefold():
             template = plamo_dir / "chat_template.jinja"
             if template.is_file():
                 return template
@@ -673,7 +673,12 @@ class PlamoTranslator:
                     # Allow 256 tokens for prompt/template estimation error.
                     return input_tokens + output_tokens + 256 <= slot_context_size
 
-                if not _fits_context(simplified_input_tokens, self.cfg.max_tokens):
+                initial_tokens = self.cfg.max_tokens
+                if self.cfg.adaptive_output_tokens:
+                    # Leave room for short utterances and context while keeping
+                    # the configured ceiling and the existing truncation retry.
+                    initial_tokens = min(initial_tokens, max(64, 32 + 2 * len(ja)))
+                if not _fits_context(simplified_input_tokens, initial_tokens):
                     record_event("mt_rejected", reason="context_budget",
                                  estimated_input_tokens=simplified_input_tokens)
                     increment_counter("mt_rejected")
@@ -684,12 +689,13 @@ class PlamoTranslator:
                     )
                     return ""
 
-                skip_full_prompt = not _fits_context(full_input_tokens, self.cfg.max_tokens)
+                skip_full_prompt = not _fits_context(full_input_tokens, initial_tokens)
 
                 try:
                     first_key = "simplified" if skip_full_prompt else "full"
                     first_prompt = simplified_prompt if skip_full_prompt else prompt
-                    english, finish_reason = self._chat(first_prompt, timeout=self.cfg.timeout_s)
+                    english, finish_reason = self._chat(first_prompt, timeout=self.cfg.timeout_s,
+                        **({"max_tokens": initial_tokens} if self.cfg.adaptive_output_tokens else {}))
                     if skip_full_prompt:
                         record_event("mt_request", strategy="simplified_first",
                                      estimated_input_tokens=full_input_tokens)

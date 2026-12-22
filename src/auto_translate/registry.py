@@ -236,6 +236,17 @@ def _register_builtin_backends(registry: ModelRegistry) -> None:
         ),
     )
 
+    registry.register_asr(
+        "nemotron-dialogue", factory=_nemotron_dialogue_factory,
+        capabilities=BackendCapabilities(runtime="speech_cpp", device="vulkan",
+            source_lang="ja", vram_gb=0.8, description="Nemotron 3.5 0.6B JA Dialogue"),
+    )
+    registry.register_asr(
+        "kanaria", factory=_kanaria_factory,
+        capabilities=BackendCapabilities(runtime="onnx", device="cpu",
+            source_lang="ja", vram_gb=0.0, description="Kanaria v1.0 Japanese CPU INT8"),
+    )
+
     # Qwen3-ASR
     registry.register_asr(
         "qwen3-asr",
@@ -303,6 +314,13 @@ def _register_builtin_backends(registry: ModelRegistry) -> None:
             vram_gb=1.8,
             description="PLaMo 3 Translate 2B via llama.cpp (CUDA GPU)",
         ),
+    )
+
+    registry.register_translate(
+        "plamo08b", factory=_plamo08b_translate_factory,
+        capabilities=BackendCapabilities(runtime="llama_cpp", device="cuda",
+            source_lang="ja", target_lang="en", vram_gb=1.0,
+            description="PLaMo 3 Translate 0.8B"),
     )
 
     # PLaMo 3 Translate 8B
@@ -401,6 +419,26 @@ def _haas_dialogue_asr_factory(config: Any, **kwargs: Any) -> Any:
         )
     config = replace(config, model_path=str(path.resolve()))
     return _haas_asr_factory(config, **kwargs)
+
+
+def _nemotron_dialogue_factory(config: Any, **kwargs: Any) -> Any:
+    from .config import AsrConfig
+    if isinstance(config, dict):
+        config = AsrConfig(**({"model_path": "nemotron-3.5-asr-streaming-0.6b-ja-dialogue"} | config))
+    if not config.model_path:
+        raise ValueError("Nemotron Dialogue model path or speech.cpp model name required")
+    # Reuse the owned speech server and Japanese safety filters; no Haas-only options.
+    config = replace(config, haas_keywords=[], haas_context_keywords=[],
+                     haas_noise_reduction="", haas_dialogue_recovery=False)
+    return _haas_asr_factory(config, **kwargs)
+
+
+def _kanaria_factory(config: Any, **kwargs: Any) -> Any:
+    from .asr.kanaria import KanariaASR
+    from .config import AsrConfig
+    if isinstance(config, dict):
+        config = AsrConfig(**({"model_path": "models/kanaria/onnx/v1_0", "threads": 4} | config))
+    return KanariaASR(replace(config, cuda_device=-1))
 
 
 def _qwen3_asr_factory(config: Any, **kwargs: Any) -> Any:
@@ -616,14 +654,14 @@ def resolve_local_plamo_model_path(backend_name: str, configured_path: str = "")
 
     if configured_path and configured_path.strip():
         return configured_path
-    size = {"plamo": "2", "plamo8b": "8"}.get(backend_name)
+    size = {"plamo": "2", "plamo08b": "0.8", "plamo8b": "8"}.get(backend_name)
     if size is None:
         return configured_path or ""
 
     project_models = Path(__file__).resolve().parents[2] / "models"
     roots = (project_models, Path.cwd() / "models")
     candidates: set[Path] = set()
-    model_size = re.compile(rf"(?:^|[-_.]){size}b(?:[-_.]|$)")
+    model_size = re.compile(rf"(?:^|[-_]){re.escape(size)}b(?:[-_.]|$)")
     for root in roots:
         if not root.is_dir():
             continue
@@ -678,6 +716,22 @@ def _plamo_translate_factory(config: Any, **kwargs: Any) -> Any:
     stream = kwargs.get("stream", StreamContext())
     gpu_layers = kwargs.get("gpu_layers", None)
     return PlamoTranslator(config, glossary, stream=stream, gpu_layers=gpu_layers)
+
+
+def _plamo08b_translate_factory(config: Any, **kwargs: Any) -> Any:
+    from .config import TranslateConfig
+    from .glossary import Glossary
+    from .stream_context import StreamContext
+    from .translate.plamo import PlamoTranslator
+    if isinstance(config, dict):
+        config = TranslateConfig(**({"model_path": "", "gpu_layers": -1} | config))
+    model = resolve_local_plamo_model_path("plamo08b", config.model_path)
+    if not model:
+        raise ValueError("Install PLaMo 3 Translate 0.8B GGUF or specify [translate.plamo08b] model_path")
+    return PlamoTranslator(replace(config, model_path=model),
+                           kwargs.get("glossary", Glossary({})),
+                           stream=kwargs.get("stream", StreamContext()),
+                           gpu_layers=kwargs.get("gpu_layers"))
 
 
 def _hymt_translate_factory(config: Any, **kwargs: Any) -> Any:

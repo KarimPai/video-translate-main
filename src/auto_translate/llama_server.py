@@ -35,6 +35,11 @@ def resolve_executable(path: str) -> Path:
     candidate = Path(path).expanduser()
     if candidate.is_file():
         return candidate.resolve()
+    if path == ".runtime/llama-b13595-cuda12/llama-server.exe":
+        previous = Path(".runtime/llama-b12912-cuda12/llama-server.exe")
+        if previous.is_file():
+            log.warning("New llama.cpp runtime not installed; using previous b12912 runtime")
+            return previous.resolve()
     found = shutil.which(path) or shutil.which("llama-server")
     if found:
         return Path(found)
@@ -199,10 +204,48 @@ def _free_port() -> int:
 
 
 class DeadlineHttpClient:
-    """Synchronous interface for cancellable, wall-clock-bounded HTTP exchanges."""
+    """One persistent async connection pool behind the synchronous ASR/MT API.
+
+    The loop and client live on a dedicated thread, not on individual inference
+    callers. Every exchange still has its own absolute deadline and cancellation
+    check; closing the transport wakes in-flight requests before draining it.
+    """
 
     def __init__(self) -> None:
         self._closed = threading.Event()
+        self._ready = threading.Event()
+        self._guard = threading.Lock()
+        self._thread = None
+        self._loop = None
+        self._client = None
+        self._shutdown_async = None
+        self._startup_error = None
+
+    async def _serve(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._shutdown_async = asyncio.Event()
+        try:
+            async with httpx.AsyncClient(trust_env=False) as client:
+                self._client = client
+                self._ready.set()
+                if self._closed.is_set():
+                    self._shutdown_async.set()
+                await self._shutdown_async.wait()
+                # Requests poll the closed flag, cancel their sockets and finish.
+                pending = [task for task in asyncio.all_tasks()
+                           if task is not asyncio.current_task()]
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+        finally:
+            self._client = None
+
+    def _run_loop(self) -> None:
+        try:
+            asyncio.run(self._serve())
+        except BaseException as exc:  # noqa: BLE001
+            self._startup_error = exc
+        finally:
+            self._ready.set()
 
     def get(self, url: str, *, timeout: float, check: Callable[[], None] | None = None) -> httpx.Response:
         return self._request("GET", url, timeout, check)
@@ -226,33 +269,60 @@ class DeadlineHttpClient:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError
-            # HTTPX timeouts apply per phase. Bound the entire exchange and
-            # cancel its socket when the calling utterance becomes stale.
             async with asyncio.timeout(remaining):
-                async with httpx.AsyncClient(trust_env=False, timeout=remaining) as client:
-                    async def send() -> httpx.Response:
-                        check_request()
-                        return await client.request(method, url, **kwargs)
+                async def send() -> httpx.Response:
+                    check_request()
+                    return await self._client.request(method, url, timeout=remaining, **kwargs)
 
-                    task = asyncio.create_task(send())
-                    try:
-                        while True:
-                            done, _ = await asyncio.wait((task,), timeout=0.05)
-                            check_request()
-                            if done:
-                                return task.result()
-                    finally:
-                        if not task.done():
-                            task.cancel()
-                        await asyncio.gather(task, return_exceptions=True)
+                task = asyncio.create_task(send())
+                try:
+                    while True:
+                        done, _ = await asyncio.wait((task,), timeout=0.05)
+                        check_request()
+                        if done:
+                            return task.result()
+                finally:
+                    if not task.done():
+                        task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
         try:
-            return asyncio.run(exchange())
+            with self._guard:
+                check_request()
+                if self._thread is None:
+                    self._thread = threading.Thread(target=self._run_loop,
+                                                    name="model-http", daemon=True)
+                    self._thread.start()
+            if not self._ready.wait(max(0.0, deadline - time.monotonic())):
+                raise TimeoutError
+            with self._guard:
+                check_request()
+                if self._startup_error is not None or self._client is None:
+                    raise httpx.TransportError("Model HTTP connection pool failed to initialize") from self._startup_error
+                future = asyncio.run_coroutine_threadsafe(exchange(), self._loop)
+            # The exchange itself owns cancellation and cleanup. Include a small
+            # grace for socket cleanup if the event loop is unexpectedly blocked.
+            try:
+                return future.result(timeout=max(0.0, deadline - time.monotonic()) + 0.25)
+            except asyncio.CancelledError as exc:
+                # The asyncio task translates concurrent cancellation into its own
+                # CancelledError; expose the synchronous API exception to callers.
+                raise CancelledError(str(exc)) from exc
+            except TimeoutError:
+                future.cancel()
+                raise
         except TimeoutError as exc:
             raise httpx.TimeoutException("model server HTTP wall-clock deadline exceeded") from exc
 
     def close(self) -> None:
-        # Each exchange observes this signal and closes its own connection.
-        self._closed.set()
+        with self._guard:
+            self._closed.set()
+            thread = self._thread
+        if thread is None or thread is threading.current_thread():
+            return
+        # Startup can race with close; do not leave an orphaned idle loop.
+        if self._ready.wait(0.5) and self._loop is not None and self._loop.is_running():
+            self._loop.call_soon_threadsafe(self._shutdown_async.set)
+        thread.join(timeout=1.0)
 
 
 class LlamaServer:

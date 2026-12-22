@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 
 from .asr.base import ASRBackend
 from .asr.haas import HaasASR
+from .asr.kanaria import KanariaASR
 from .asr.quality_guard import transcript_problem
 from .asr.qwen3_asr import Qwen3ASR
 from .asr.whisper_turbo import WhisperASR
@@ -655,7 +656,7 @@ def run_asr(
         request = ({"generation": utt.generation,
                     "deadline": utterance_deadline}
                    if qwen else {})
-        if isinstance(asr, (HaasASR, WhisperASR)):
+        if isinstance(asr, (HaasASR, WhisperASR, KanariaASR)):
             request = {"deadline": utterance_deadline}
         # Report to watchdog: this utterance is now in-flight for ASR
         if worker_state is not None:
@@ -702,7 +703,7 @@ def run_asr(
                                 "generation": utt.generation,
                                 "deadline": utterance_deadline,
                             }
-                        elif isinstance(asr, (HaasASR, WhisperASR)):
+                        elif isinstance(asr, (HaasASR, WhisperASR, KanariaASR)):
                             recovery_request = {"deadline": utterance_deadline}
                         else:
                             recovery_request = {}
@@ -1657,12 +1658,14 @@ def run(
     qwen = isinstance(asr, Qwen3ASR)
     if qwen:
         asr.bind_session_stop(stop)
-    if qwen or vod_work is not None:
+    if qwen or isinstance(asr, KanariaASR) or vod_work is not None:
         def generation_changed(generation):
             if vod_work is not None:
                 vod_work.set_generation(generation)
             if qwen:
                 asr.cancel_pending(generation)
+            elif isinstance(asr, KanariaASR):
+                asr.cancel_pending()
 
         ingest.set_generation_listener(generation_changed)
     for thread in threads:

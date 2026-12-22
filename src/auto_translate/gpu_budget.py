@@ -130,6 +130,24 @@ def used_gb():
     return gpu_memory_gb()[0]
 
 
+def estimate_translation_layers(free_gb: float, headroom_gb: float, weights_bytes: int,
+                                layer_count: int, context_size: int) -> int:
+    """Conservative initial allocation; actual post-load NVML remains authoritative.
+
+    Reserve for context-dependent buffers and the output/embedding weights
+    instead of fitting all available memory to transformer blocks.
+    """
+    if weights_bytes <= 0 or layer_count <= 0:
+        return 0
+    weights_gb = weights_bytes / 1e9
+    per_layer = weights_gb / (layer_count + 2)
+    # Context estimate is deliberately coarse across different architectures;
+    # later measured pressure relief still handles KV and projector variation.
+    reserve = 0.25 + 0.15 * max(1.0, context_size / 4096) + 2 * per_layer
+    return max(0, min(layer_count, math.floor(
+        (free_gb - headroom_gb - reserve) / per_layer)))
+
+
 class GpuBudget:
     LOW_RELIEF_COOLDOWN_S = 30.0
     RELIEF_COOLDOWN_S = LOW_RELIEF_COOLDOWN_S  # backwards-compatible alias

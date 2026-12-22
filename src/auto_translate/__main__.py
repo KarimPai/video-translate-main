@@ -431,10 +431,13 @@ def _main(resources: ExitStack) -> None:
     if asr_backend_name == "whisper":
         from .asr.whisper_turbo import WhisperError
         expected_asr_errors += (WhisperError,)
-    elif asr_backend_name in {"haas", "haas-dialogue"}:
+    elif asr_backend_name in {"haas", "haas-dialogue", "nemotron-dialogue"}:
         from .asr.haas import HaasError
         from .speech_server import SpeechServerError
         expected_asr_errors += (HaasError, SpeechServerError)
+    if asr_backend_name == "kanaria":
+        from .asr.kanaria import KanariaError
+        expected_asr_errors += (KanariaError,)
     try:
         asr = registry.create_backend("asr", asr_backend_name, asr_profile,
                                       context=stream_context.recognition_text(),
@@ -604,7 +607,7 @@ def _main(resources: ExitStack) -> None:
                                            explicit_overrides=translate_cli_overrides,
                                            selected_backend=cfg.models.translate_backend)
     for key in ("context_lines", "merge_fragments", "merge_max_gap_s", "merge_max_s",
-                "live_merge_margin_s", "max_identical_cues", "timeout_s"):
+                "live_merge_margin_s", "max_identical_cues", "timeout_s", "vod_merge_timeout_s"):
         if key in translate_profile:
             setattr(cfg.translate, key, translate_profile[key])
 
@@ -654,7 +657,7 @@ def _load_translator(cfg, glossary, stream_context, budget, log, registry,
 
     # Resolve the installed model BEFORE computing GPU layer allocation.
     # The factory also resolves paths for callers that bypass _load_translator.
-    if translate_backend_name in ("plamo", "plamo8b"):
+    if translate_backend_name in ("plamo", "plamo08b", "plamo8b"):
         try:
             resolved_path = resolve_local_plamo_model_path(
                 translate_backend_name, translate_profile.get("model_path", "")
@@ -685,9 +688,12 @@ def _load_translator(cfg, glossary, stream_context, budget, log, registry,
             if model_path:
                 model = require_gguf(model_path, "Translation model")
                 layer_count = gguf_block_count(model) or 32
-                per_layer_gb = os.path.getsize(model) / (layer_count + 2) / 1e9
-                available = budget.free - headroom - .25
-                layers = max(0, min(layer_count, math.floor(available / per_layer_gb)))
+                from .gpu_budget import estimate_translation_layers
+                layers = estimate_translation_layers(
+                    budget.free, headroom, os.path.getsize(model), layer_count,
+                    translate_profile.get("context_size", 4096))
+                log.info("Initial MT GPU allocation: %d/%d layers, free=%.2f GB, reserve=%.2f GB",
+                         layers, layer_count, budget.free, headroom)
     while True:
         try:
             translator = registry.create_backend("translate", translate_backend_name,

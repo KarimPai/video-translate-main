@@ -9,7 +9,7 @@ import pytest
 
 from auto_translate import ingest as ingest_module
 from auto_translate.ingest import Ingest, _is_hls_url
-from auto_translate.output.mpv import MpvOutput, _LivePlaybackHealth, _live_buffer_ready
+from auto_translate.output.mpv import MpvOutput, _live_buffer_ready, _LivePlaybackHealth
 
 
 @pytest.mark.parametrize(("url", "expected"), [

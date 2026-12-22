@@ -24,9 +24,12 @@ The `main` branch includes Ruby-ASR and the optional speech upgrades. Models run
 | ASR | `haas-dialogue` | DeNA Haas Dialogue / speech.cpp (experimental local GGUF) |
 | ASR | `qwen3-asr` | Qwen3-ASR 1.7B / llama.cpp (CUDA), matching audio projector required |
 | ASR | `ruby-asr` | Ruby-ASR 1.7B Subtitle / llama.cpp (CUDA), matching BF16 audio projector required |
+| ASR | `kanaria` | Kanaria v1.0 CPU ONNX (optional) |
+| ASR | `nemotron-dialogue` | Nemotron 3.5 JA Dialogue via speech.cpp (optional) |
 | ASR | `whisper` | Whisper Large-v3 Turbo / faster-whisper |
 | Translation | `gemma4` (default) | Gemma 4 E4B / llama.cpp |
 | Translation | `plamo` | PLaMo 3 Translate 2B / llama.cpp |
+| Translation | `plamo08b` | PLaMo 3 Translate 0.8B / llama.cpp |
 | Translation | `plamo8b` | PLaMo 3 Translate 8B / llama.cpp |
 | Translation | `hymt` | Hy-MT2 7B / llama.cpp |
 | Translation | `hymt3` | Hy-MT3 1.8B Q8_0 / llama.cpp |
@@ -67,7 +70,7 @@ Before launching:
 
 1. If you do not already have a local configuration, run `Copy-Item config.example.toml config.toml` in PowerShell (the GUI also creates it if absent). Set model and runtime paths for your machine. Keep `config.toml` private and untracked; do not overwrite your existing settings during updates.
 2. Supply the Haas model and compatible speech.cpp executable if using the default ASR backend.
-3. For GGUF backends, extract the official [llama.cpp b12912 Windows x64 CUDA 12.4 binary](https://github.com/ggml-org/llama.cpp/releases/download/b12912/llama-b12912-bin-win-cuda-12.4-x64.zip) and its matching [CUDA runtime DLL archive](https://github.com/ggml-org/llama.cpp/releases/download/b12912/cudart-llama-bin-win-cuda-12.4-x64.zip) into `.runtime/llama-b12912-cuda12/`; keep the DLLs beside `llama-server.exe`. This is the configured default. Preserve older versioned runtime folders for rollback by changing `server_path` in `config.toml`.
+3. For updated runtimes run `uv run --no-sync python scripts/install_windows_runtimes.py` on Windows; it installs speech.cpp 0.20.0 and llama.cpp b13595 CUDA 12.4 in separate verified directories. Existing explicit private paths are unchanged. See [December maintenance and optional backends](docs/MAINTENANCE_20261222.md).
 4. Confirm that FFmpeg and MPV are available, and Deno `2.3+` is on `PATH`. `uv sync` installs the project-managed yt-dlp executable and compatible `yt-dlp-ejs` package used by both extraction and MPV's YouTube hook.
 
 ## Configuration
@@ -233,7 +236,11 @@ uv sync --locked --extra gui --extra diagnostics --extra asr --extra vad
 
 If local tracked changes prevent a fast-forward update, review or back them up before resetting. Keep your private configuration, model files and runtime binaries.
 
-### Maintenance upgrade (2026-12-02)
+### Maintenance upgrade (2026-12-22)
+
+See [December 22 maintenance](docs/MAINTENANCE_20261222.md) for dependency changes, Windows runtime installation and optional ASR/MT backends.
+
+### Historical maintenance upgrade (2026-12-02)
 
 The [llama.cpp b12912 release](https://github.com/ggml-org/llama.cpp/releases/tag/b12912) provides Windows x64 CUDA 12 and matching CUDA 12.4 DLL archives. Extract both to a separate `.runtime/llama-b12912-cuda12/` directory, and confirm `llama-server.exe --version` and `--list-devices` before changing `server_path` in `[translate]`, `[asr.qwen3-asr]`, and `[asr.ruby-asr]` where present. Keep the old runtime and existing private settings for rollback. The directory named b12719 may contain a different build (the Ruby guide recorded b12774); the executable version is authoritative. Do not change the pinned Ruby converter, quantizer or model provenance solely because the inference server changes. Test the existing Ruby decoder/projector pair on a short clip before accepting a new server.
 

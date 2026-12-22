@@ -486,14 +486,14 @@ class VideoTranslateWindow(QMainWindow):
             self.asr_backend.clear()
             for name in backends.get("asr", []):
                 caps = registry.get_capabilities("asr", name)
-                display_name = {"haas": "Haas — Original", "haas-dialogue": "Haas — DeNA Dialogue"}.get(name, name)
+                display_name = {"haas": "Haas — Original", "haas-dialogue": "Haas — DeNA Dialogue", "nemotron-dialogue": "Nemotron 3.5 — JA Dialogue", "kanaria": "Kanaria — CPU"}.get(name, name)
                 label = f"{display_name} — {caps.description}" if caps else display_name
                 self.asr_backend.addItem(label, name)
             # Translation backends
             self.mt_backend.clear()
             for name in backends.get("translate", []):
                 caps = registry.get_capabilities("translate", name)
-                display_name = "Hy-MT3 1.8B" if name == "hymt3" else name
+                display_name = {"hymt3": "Hy-MT3 1.8B", "plamo08b": "PLaMo 3 Translate 0.8B"}.get(name, name)
                 label = f"{display_name} — {caps.description}" if caps else display_name
                 self.mt_backend.addItem(label, name)
             # Restore last selected backends only if they still exist in the
@@ -533,13 +533,13 @@ class VideoTranslateWindow(QMainWindow):
                 self.asr_backend.clear()
                 for name in backends.get("asr", []):
                     caps = registry.get_capabilities("asr", name)
-                    display_name = {"haas": "Haas — Original", "haas-dialogue": "Haas — DeNA Dialogue"}.get(name, name)
+                    display_name = {"haas": "Haas — Original", "haas-dialogue": "Haas — DeNA Dialogue", "nemotron-dialogue": "Nemotron 3.5 — JA Dialogue", "kanaria": "Kanaria — CPU"}.get(name, name)
                     label = f"{display_name} — {caps.description}" if caps else display_name
                     self.asr_backend.addItem(label, name)
                 self.mt_backend.clear()
                 for name in backends.get("translate", []):
                     caps = registry.get_capabilities("translate", name)
-                    display_name = "Hy-MT3 1.8B" if name == "hymt3" else name
+                    display_name = {"hymt3": "Hy-MT3 1.8B", "plamo08b": "PLaMo 3 Translate 0.8B"}.get(name, name)
                     label = f"{display_name} — {caps.description}" if caps else display_name
                     self.mt_backend.addItem(label, name)
             except Exception:

@@ -45,6 +45,9 @@ def resolve_speech_executable(path: str | None = None) -> Path:
         raise SpeechServerError(
             f"Configured speech.cpp path does not exist: {candidate}"
         )
+    installed = Path(".runtime/speech-0.20.0/speech.exe")
+    if installed.is_file():
+        return installed.resolve()
     found = shutil.which("speech") or shutil.which("speech.exe")
     if found:
         return Path(found)

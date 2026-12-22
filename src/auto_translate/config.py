@@ -288,6 +288,11 @@ class AsrConfig:
     haas_dialogue_recovery: bool = False
     haas_normalize_audio: bool = True
     haas_noise_reduction: str = ""  # opt-in RE-USE: near_field or far_field
+    # Haas 1.5-specific options; isolated from legacy ASR profiles.
+    haas_transcript_mode: str = ""  # verbatim or intended; empty omits the field
+    haas_chunk_size_ms: int = 0  # 0 = offline, 80/160 = native chunked decoding
+    haas_right_context_ms: int = 640
+    haas_focus_voice_path: str = ""  # optional speaker reference WAV/GGUF
     mmproj_path: str = ""  # audio projector GGUF for multimodal ASR (e.g. Qwen3-ASR)
     context: str = ""
     max_context_chars: int = 2000
@@ -366,6 +371,15 @@ class AsrConfig:
             raise ValueError("asr.haas_context_keywords requires written=reading pairs")
         if self.haas_noise_reduction not in ("", "near_field", "far_field"):
             raise ValueError("asr.haas_noise_reduction must be empty, near_field or far_field")
+        if self.haas_transcript_mode not in ("", "verbatim", "intended"):
+            raise ValueError("asr.haas_transcript_mode must be empty, verbatim or intended")
+        if type(self.haas_chunk_size_ms) is not int or self.haas_chunk_size_ms not in (0, 80, 160):
+            raise ValueError("asr.haas_chunk_size_ms must be 0, 80 or 160")
+        if (type(self.haas_right_context_ms) is not int or
+                not 0 <= self.haas_right_context_ms <= 1040 or self.haas_right_context_ms % 80):
+            raise ValueError("asr.haas_right_context_ms must be a multiple of 80 in 0..1040")
+        if not isinstance(self.haas_focus_voice_path, str):
+            raise TypeError("asr.haas_focus_voice_path must be a string")
         if not isinstance(self.mmproj_path, str):
             raise TypeError("asr.mmproj_path must be a string")
         if not isinstance(self.context, str):
@@ -730,7 +744,7 @@ def load_config(path: Path) -> Config:
     # but [asr] creates data["asr"] with common keys. Extract profiles from subtables.
     asr_profiles = {}
     translate_profiles = {}
-    known_asr_profiles = {"haas", "haas-dialogue", "nemotron-dialogue", "kanaria", "qwen3-asr", "ruby-asr", "whisper", "lfm3-direct"}
+    known_asr_profiles = {"haas", "haas15", "haas-dialogue", "nemotron-dialogue", "kanaria", "qwen3-asr", "ruby-asr", "whisper", "lfm3-direct"}
     known_translate_profiles = {"gemma4", "plamo", "plamo08b", "plamo8b", "hymt", "hymt3"}
     
     # Check for top-level keys like "asr.qwen3-asr" (non-standard but possible)
@@ -805,6 +819,8 @@ _MODEL_IDENTITY_TRANSLATE = {"model_path"}
 # Gemma4 is the default translation; its model identity may be used by gemma4 only.
 # Qwen3-ASR, Whisper, PLaMo, Hy-MT2, and Hy-MT3 must never inherit another backend's model.
 _DEFAULT_ASR_BACKEND = "haas"
+HAAS15_MODEL_NAME = "haas-ja-v1.5:q6_k"
+HAAS15_RUNTIME_PATH = ".runtime/speech-0.20.0/speech.exe"
 HAAS_DIALOGUE_MODEL_PATH = "models/haas/Haas-616M-ja-dialogue-v1.0-Q8_0.gguf"
 _DEFAULT_TRANSLATE_BACKEND = "gemma4"
 _HYMT3_TRANSLATE_DEFAULTS = {
@@ -888,6 +904,16 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
             # Not the default backend — remove incompatible identity from common
             merged.pop(field_name, None)
 
+    if backend_type == "asr" and backend_name == "haas15":
+        # The old Haas executable may not support 1.5; require the upgraded
+        # runtime unless an explicit v1.5 profile/CLI path is provided.
+        for key in ("cuda_device", "threads"):
+            if key in cfg.asr_profiles.get("haas", {}):
+                merged[key] = cfg.asr_profiles["haas"][key]
+        merged.update(model_path=HAAS15_MODEL_NAME, speech_server_path=HAAS15_RUNTIME_PATH,
+                      server_path="", haas_dialogue_recovery=False,
+                      haas_transcript_mode="verbatim", haas_chunk_size_ms=0,
+                      haas_right_context_ms=640, haas_focus_voice_path="")
     if backend_type == "asr" and backend_name == "haas-dialogue":
         # Share the Haas runtime settings, but never its checkpoint identity.
         original_profile = cfg.asr_profiles.get("haas", {})
@@ -953,6 +979,10 @@ def get_backend_config(cfg: Config, backend_type: str, backend_name: str,
                 and "mmproj_path" not in scoped_overrides):
             merged.pop("mmproj_path", None)
         merged.update(scoped_overrides)
+    if backend_type == "asr" and backend_name != "haas15":
+        # Never send v1.5-only HTTP fields to the older model or other families.
+        merged.update(haas_transcript_mode="", haas_chunk_size_ms=0,
+                      haas_right_context_ms=640, haas_focus_voice_path="")
     # LFM3 is a fixed Japanese-to-English translation task, not auto-language ASR.
     if backend_type == "asr" and backend_name == "lfm3-direct":
         merged["language"] = "ja"

@@ -1,4 +1,4 @@
-"""Haas-ja-v1.0 ASR served by an owned speech.cpp HTTP server.
+"""Japanese Haas ASR served by an owned speech.cpp HTTP server.
 
 Haas is a Japanese-only FastConformer model. Audio is sent as WAV to the
 OpenAI-compatible ``/v1/audio/transcriptions`` endpoint. No language tagging
@@ -115,7 +115,7 @@ def _acquire_until(lock: threading.Lock, deadline: float) -> bool:
 
 
 class HaasASR:
-    """Haas-ja-v1.0 ASR via speech.cpp HTTP server."""
+    """Japanese ASR via the owned speech.cpp HTTP server."""
 
     def __init__(self, cfg: AsrConfig, context: str = "") -> None:
         self.cfg = cfg
@@ -151,6 +151,11 @@ class HaasASR:
             if not checkpoint.is_file():
                 raise HaasError(f"Configured Haas GGUF does not exist: {checkpoint}")
             model_name = str(checkpoint)
+        focus_path = None
+        if cfg.haas_focus_voice_path:
+            focus_path = Path(cfg.haas_focus_voice_path).expanduser().resolve()
+            if not focus_path.is_file() or focus_path.suffix.casefold() not in (".wav", ".gguf"):
+                raise HaasError(f"Haas focus voice needs an existing WAV/GGUF: {focus_path}")
         self.server = SpeechCppServer(
             model_name=model_name,
             executable=executable,
@@ -160,6 +165,10 @@ class HaasASR:
         )
         self.server.keywords = tuple(cfg.haas_keywords)
         self.server.noise_reduction = cfg.haas_noise_reduction
+        self.server.transcript_mode = cfg.haas_transcript_mode
+        self.server.chunk_size_ms = cfg.haas_chunk_size_ms
+        self.server.right_context_ms = cfg.haas_right_context_ms
+        self.server.focus_voice_path = focus_path
         try:
             self.server.start()
             # Warmup with silent audio to reserve encoder workspace (reduced for faster startup)

@@ -223,6 +223,13 @@ def _register_builtin_backends(registry: ModelRegistry) -> None:
         ),
     )
 
+    registry.register_asr(
+        "haas15", factory=_haas15_asr_factory,
+        capabilities=BackendCapabilities(runtime="speech_cpp", device="vulkan",
+            source_lang="ja", vram_gb=0.8,
+            description="Haas-ja-v1.5 via speech.cpp 0.20.0 (Vulkan GPU)"),
+    )
+
     # DeNA dialogue-tuned Haas shares the runtime, not the original checkpoint.
     registry.register_asr(
         "haas-dialogue",
@@ -399,6 +406,23 @@ def _haas_asr_factory(config: Any, **kwargs: Any) -> Any:
     # If context was passed as positional (old signature), use kwargs
     kwargs.pop("glossary", None)
     return HaasASR(config, context=context)
+
+
+def _haas15_asr_factory(config: Any, **kwargs: Any) -> Any:
+    """Use the independent v1.5 checkpoint and its upgraded runtime."""
+    from .config import HAAS15_MODEL_NAME, HAAS15_RUNTIME_PATH, AsrConfig
+
+    if isinstance(config, dict):
+        config = AsrConfig(**({"model_path": HAAS15_MODEL_NAME,
+                              "speech_server_path": HAAS15_RUNTIME_PATH,
+                              "haas_transcript_mode": "verbatim"} | config))
+    if not config.model_path.strip():
+        raise ValueError("Haas v1.5 requires its model name or a local v1.5 GGUF")
+    if config.model_path.casefold().startswith("haas-ja-v1.0"):
+        raise ValueError("Haas v1.5 cannot use the original Haas model name")
+    config = replace(config, haas_dialogue_recovery=False,
+                     haas_transcript_mode=config.haas_transcript_mode or "verbatim")
+    return _haas_asr_factory(config, **kwargs)
 
 
 def _haas_dialogue_asr_factory(config: Any, **kwargs: Any) -> Any:

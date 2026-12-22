@@ -21,6 +21,7 @@ The `main` branch includes Ruby-ASR and the optional speech upgrades. Models run
 | Type | Backend ID | Model / runtime |
 | --- | --- | --- |
 | ASR | `haas` (default) | Haas-ja-v1.0 / speech.cpp (Vulkan) |
+| ASR | `haas15` | Haas-ja-v1.5 / speech.cpp 0.20.0 (Vulkan) |
 | ASR | `haas-dialogue` | DeNA Haas Dialogue / speech.cpp (experimental local GGUF) |
 | ASR | `qwen3-asr` | Qwen3-ASR 1.7B / llama.cpp (CUDA), matching audio projector required |
 | ASR | `ruby-asr` | Ruby-ASR 1.7B Subtitle / llama.cpp (CUDA), matching BF16 audio projector required |
@@ -253,7 +254,7 @@ uv run --locked --group ci ruff check src tests
 uv run --locked --group ci --extra gui --extra asr --extra vad python -m pytest -q
 ```
 
-Review `uv.lock` and verify the resulting environment before committing any resolver changes. Ruby preparation dependencies are already declared in the lock; include `--extra ruby-prep` when synchronizing that environment. There is no need to prepare or redownload an already verified model. The existing pinned yt-dlp, Silero and speech.cpp versions remain unchanged. The new sample GPU reserve settings are opt-in for existing private configurations; check available memory before adopting them.
+Review `uv.lock` and verify the resulting environment before committing any resolver changes. Ruby preparation dependencies are already declared in the lock; include `--extra ruby-prep` when synchronizing that environment. There is no need to prepare or redownload an already verified model. The current pinned runtime and Python versions are documented above and in the December maintenance guide. The new sample GPU reserve settings are opt-in for existing private configurations; check available memory before adopting them.
 
 ### LFM3 Audio 2B (experimental direct speech translation)
 

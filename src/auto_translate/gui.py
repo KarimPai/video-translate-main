@@ -486,7 +486,7 @@ class VideoTranslateWindow(QMainWindow):
             self.asr_backend.clear()
             for name in backends.get("asr", []):
                 caps = registry.get_capabilities("asr", name)
-                display_name = {"haas": "Haas — Original", "haas-dialogue": "Haas — DeNA Dialogue", "nemotron-dialogue": "Nemotron 3.5 — JA Dialogue", "kanaria": "Kanaria — CPU"}.get(name, name)
+                display_name = {"haas": "Haas — Original", "haas15": "Haas — v1.5", "haas-dialogue": "Haas — DeNA Dialogue", "nemotron-dialogue": "Nemotron 3.5 — JA Dialogue", "kanaria": "Kanaria — CPU"}.get(name, name)
                 label = f"{display_name} — {caps.description}" if caps else display_name
                 self.asr_backend.addItem(label, name)
             # Translation backends
@@ -533,7 +533,7 @@ class VideoTranslateWindow(QMainWindow):
                 self.asr_backend.clear()
                 for name in backends.get("asr", []):
                     caps = registry.get_capabilities("asr", name)
-                    display_name = {"haas": "Haas — Original", "haas-dialogue": "Haas — DeNA Dialogue", "nemotron-dialogue": "Nemotron 3.5 — JA Dialogue", "kanaria": "Kanaria — CPU"}.get(name, name)
+                    display_name = {"haas": "Haas — Original", "haas15": "Haas — v1.5", "haas-dialogue": "Haas — DeNA Dialogue", "nemotron-dialogue": "Nemotron 3.5 — JA Dialogue", "kanaria": "Kanaria — CPU"}.get(name, name)
                     label = f"{display_name} — {caps.description}" if caps else display_name
                     self.asr_backend.addItem(label, name)
                 self.mt_backend.clear()

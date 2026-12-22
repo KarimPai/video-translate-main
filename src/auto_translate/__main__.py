@@ -329,7 +329,7 @@ def _main(resources: ExitStack) -> None:
             live_cap_s=qwen_vad_profile["qwen_live_max_utterance_s"],
             threshold=(args.vad_threshold if args.vad_threshold is not None
                        else qwen_vad_profile["qwen_vad_threshold"]))
-    elif cfg.models.asr_backend == "haas":
+    elif cfg.models.asr_backend in {"haas", "haas15"}:
         from .config import vad_for_haas_game_audio
         original_threshold = vad_cfg.threshold
         vad_cfg = vad_for_haas_game_audio(
@@ -407,7 +407,7 @@ def _main(resources: ExitStack) -> None:
         asr_profile.update({key: relocated[key] for key in configured})
     elif "model_path" not in asr_cli_overrides:
         asr_profile = resolve_selected_model_paths("asr", asr_backend_name, asr_profile)
-    if asr_backend_name in {"haas", "haas-dialogue"}:
+    if asr_backend_name in {"haas", "haas15", "haas-dialogue"}:
         from .stream_context import scoped_haas_keywords
         scoped = scoped_haas_keywords(stream_context, asr_profile.get("haas_context_keywords", []))
         manual = asr_profile.get("haas_keywords", [])
@@ -431,7 +431,7 @@ def _main(resources: ExitStack) -> None:
     if asr_backend_name == "whisper":
         from .asr.whisper_turbo import WhisperError
         expected_asr_errors += (WhisperError,)
-    elif asr_backend_name in {"haas", "haas-dialogue", "nemotron-dialogue"}:
+    elif asr_backend_name in {"haas", "haas15", "haas-dialogue", "nemotron-dialogue"}:
         from .asr.haas import HaasError
         from .speech_server import SpeechServerError
         expected_asr_errors += (HaasError, SpeechServerError)

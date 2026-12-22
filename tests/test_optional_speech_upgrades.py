@@ -1,5 +1,6 @@
 """CPU-only checks for optional speech upgrades (no external model downloads)."""
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -57,9 +58,7 @@ def test_onnx_missing_path(tmp_path):
 
 
 def test_haas_multipart_opt_in():
-    server = object.__new__(SpeechCppServer)
-    server.keywords = ()
-    server.noise_reduction = ""
+    server = SpeechCppServer("haas-ja-v1.0", Path("speech.exe"))
     audio = ("audio.wav", b"wav", "audio/wav")
     assert server._audio_form(b"wav") == {"file": audio}
     server.keywords = ("みこち=ミコチ", "ラプ様=ラプサマ")

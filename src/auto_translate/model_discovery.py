@@ -207,7 +207,7 @@ def resolve_selected_model_paths(
         elif _gguf_ok(Path(model).with_name(PROJECTOR)):
             resolved["mmproj_path"] = str(Path(model).with_name(PROJECTOR))
         return resolved
-    if backend_type == "asr" and backend_name in {"qwen3-asr", "haas-dialogue", "nemotron-dialogue"}:
+    if backend_type == "asr" and backend_name in {"qwen3-asr", "haas15", "haas-dialogue", "nemotron-dialogue"}:
         keys = ("model_path", "mmproj_path") if backend_name == "qwen3-asr" else ("model_path",)
     elif backend_type == "translate" and backend_name in (
             "gemma4", "plamo", "plamo08b", "plamo8b", "hymt", "hymt3"):

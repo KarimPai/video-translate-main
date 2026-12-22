@@ -78,6 +78,10 @@ class SpeechCppServer:
         self.model_name = model_name
         self.keywords: tuple[str, ...] = ()
         self.noise_reduction = ""
+        self.transcript_mode = ""
+        self.chunk_size_ms = 0
+        self.right_context_ms = 640
+        self.focus_voice_path: Path | None = None
         self.executable = executable
         self.device = device
         self.threads = threads
@@ -143,6 +147,8 @@ class SpeechCppServer:
                 ]
                 if self.noise_reduction:
                     command.insert(3, "re-use")
+                if self.focus_voice_path is not None:
+                    command += ["--add-voice", f"focus={self.focus_voice_path}"]
                 log.info("Starting Haas speech-server: %s", " ".join(command[1:]))
                 self.process = owned_popen(
                     command,
@@ -218,13 +224,22 @@ class SpeechCppServer:
     def _audio_form(self, wav_bytes: bytes, *, use_keywords: bool = True):
         """Multipart fields; keep the legacy form when no options are enabled."""
         audio = ("audio.wav", wav_bytes, "audio/wav")
-        if not self.noise_reduction and (not use_keywords or not self.keywords):
+        if (not self.noise_reduction and (not use_keywords or not self.keywords)
+                and not self.transcript_mode and not self.chunk_size_ms
+                and self.focus_voice_path is None):
             return {"file": audio}
         fields = [("file", audio)]
         if use_keywords:
             fields.extend(("keywords[]", (None, keyword)) for keyword in self.keywords)
         if self.noise_reduction:
             fields.append(("noise_reduction", (None, self.noise_reduction)))
+        if self.transcript_mode:
+            fields.append(("transcript_mode", (None, self.transcript_mode)))
+        if self.chunk_size_ms:
+            fields.extend([("chunk_size_ms", (None, str(self.chunk_size_ms))),
+                           ("right_context_ms", (None, str(self.right_context_ms)))])
+        if self.focus_voice_path is not None:
+            fields.append(("voice", (None, "focus")))
         return fields
 
     @staticmethod

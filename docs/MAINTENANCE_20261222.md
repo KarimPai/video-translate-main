@@ -73,3 +73,25 @@ selected models remain unchanged.
 
 No model benchmarks were requested or run. Runtime binaries and external
 weights are not bundled or executed on the development machine.
+
+## Haas-ja-v1.5 (after maintenance)
+
+Select **Haas — v1.5** in the ASR dropdown (CLI: `--asr-backend haas15`).
+The original Haas and the DeNA Dialogue model remain selectable. The new
+profile uses the upgraded speech.cpp runtime and its Q6_K model by default:
+
+```powershell
+.runtime/speech-0.20.0/speech.exe pull haas-ja-v1.5:q6_k
+```
+
+The download can also be handled by speech.cpp on first start. A local,
+compatible v1.5 GGUF can be supplied through the model path field. In
+`[asr.haas15]`, set `haas_transcript_mode = "intended"` for the cleaned
+transcript style; the default is verbatim. Optional `haas_chunk_size_ms = 80`
+or `160` and `haas_right_context_ms = 640` enable native chunked decoding.
+The right context must be a multiple of 80 ms between 0 and 1040.
+The pipeline still sends completed VAD utterances, not ongoing audio; this is
+not incremental live subtitle streaming. Speaker focus is opt-in with
+`haas_focus_voice_path = "path/to/voice.gguf"` (or a clean reference WAV);
+it may omit other speakers and is inappropriate for general group streams.
+The default playback behavior, legacy configurations and models stay intact.
